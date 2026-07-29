@@ -5,7 +5,6 @@ import tsPlugin from '@typescript-eslint/eslint-plugin';
 import promise from 'eslint-plugin-promise';
 import regexp from 'eslint-plugin-regexp';
 import unicorn from 'eslint-plugin-unicorn';
-import eslintComments from 'eslint-plugin-eslint-comments';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const tsconfigPath = path.join(__dirname, 'tsconfig.eslint.json');
@@ -13,8 +12,7 @@ const tsconfigPath = path.join(__dirname, 'tsconfig.eslint.json');
 const basePlugins = {
   promise,
   regexp,
-  unicorn,
-  'eslint-comments': eslintComments
+  unicorn
 };
 
 const baseRules = {
@@ -32,11 +30,7 @@ const baseRules = {
   'regexp/no-dupe-characters-character-class': 'error',
   'regexp/no-empty-character-class': 'error',
   'regexp/no-invalid-regexp': 'error',
-  'unicorn/no-instanceof-array': 'error',
-  'eslint-comments/disable-enable-pair': 'error',
-  'eslint-comments/no-unlimited-disable': 'error',
-  'eslint-comments/no-unused-disable': 'error',
-  'eslint-comments/require-description': ['error', { ignore: ['eslint-enable'] }]
+  'unicorn/no-instanceof-array': 'error'
 };
 
 export default [
