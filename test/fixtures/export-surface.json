@@ -8,10 +8,6 @@
     "getCompressionCapabilities": "function",
     "openArchive": "function"
   },
-  "@ismail-elkorchi/bytefold/archive": {
-    "createArchiveWriter": "function",
-    "openArchive": "function"
-  },
   "@ismail-elkorchi/bytefold/compress": {
     "CompressionError": "function",
     "createCompressor": "function",
@@ -29,44 +25,11 @@
     "TarReader": "function",
     "TarWriter": "function"
   },
-  "@ismail-elkorchi/bytefold/node": {
-    "ArchiveError": "function",
-    "createArchiveWriter": "function",
-    "extractAll": "function",
-    "openArchive": "function",
-    "toNodeReadable": "function",
-    "toNodeWritable": "function",
-    "toWebReadable": "function",
-    "toWebWritable": "function"
-  },
   "@ismail-elkorchi/bytefold/node/zip": {
     "ZipError": "function",
     "ZipReader": "function",
     "ZipWriter": "function",
     "listCompressionCodecs": "function",
     "registerCompressionCodec": "function"
-  },
-  "@ismail-elkorchi/bytefold/deno": {
-    "ArchiveError": "function",
-    "createArchiveWriter": "function",
-    "openArchive": "function",
-    "tarFromFile": "function",
-    "tarToFile": "function",
-    "zipFromFile": "function",
-    "zipToFile": "function"
-  },
-  "@ismail-elkorchi/bytefold/bun": {
-    "ArchiveError": "function",
-    "createArchiveWriter": "function",
-    "openArchive": "function",
-    "tarFromFile": "function",
-    "tarToFile": "function",
-    "zipFromFile": "function",
-    "zipToFile": "function"
-  },
-  "@ismail-elkorchi/bytefold/web": {
-    "ArchiveError": "function",
-    "createArchiveWriter": "function",
-    "openArchive": "function"
   }
 }

@@ -4,7 +4,7 @@ import http from 'node:http';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { openArchive as openArchiveBase } from '@ismail-elkorchi/bytefold/node';
+import { openArchive as openArchiveBase } from '@ismail-elkorchi/bytefold';
 import { ZipWriter } from '@ismail-elkorchi/bytefold/node/zip';
 import { ZipError } from '@ismail-elkorchi/bytefold/zip';
 

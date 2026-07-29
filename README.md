@@ -18,11 +18,11 @@ deno add jsr:@ismail-elkorchi/bytefold
 ## Read an untrusted archive
 
 ```ts
-import { readFile } from "node:fs/promises";
 import { openArchive } from "@ismail-elkorchi/bytefold";
 
-const input = await readFile("./archive.zip");
-const reader = await openArchive(input, { safetyProfile: "untrusted" });
+const reader = await openArchive("./archive.zip", {
+  safetyProfile: "untrusted",
+});
 
 try {
   const report = await reader.audit();
@@ -49,16 +49,16 @@ not knowledge of your application's budget.
 
 | Import | Use it for |
 | --- | --- |
-| `@ismail-elkorchi/bytefold` | Unified archive and compression APIs |
-| `@ismail-elkorchi/bytefold/node` | Node files, URLs, and extraction |
-| `@ismail-elkorchi/bytefold/deno` | Deno files and URLs |
-| `@ismail-elkorchi/bytefold/bun` | Bun files and URLs |
-| `@ismail-elkorchi/bytefold/web` | Browser `Blob`, streams, and HTTPS URLs |
+| `@ismail-elkorchi/bytefold` | Archives and compression, with automatic runtime selection |
 | `@ismail-elkorchi/bytefold/zip` | Advanced ZIP readers, writers, errors, and codecs |
+| `@ismail-elkorchi/bytefold/node/zip` | Advanced Node ZIP filesystem extraction |
 | `@ismail-elkorchi/bytefold/tar` | Advanced TAR readers and writers |
 | `@ismail-elkorchi/bytefold/compress` | Raw compression streams and runtime capabilities |
 
-The package is ESM-only and requires Node 24 or newer when used on Node.
+The package root accepts bytes, `ArrayBuffer`, `Blob`/`File`, Web readable
+streams, URLs, and local paths. Local paths are available in Node, Deno, and
+Bun; browsers accept HTTPS URLs and browser-native inputs. The package is
+ESM-only and requires Node 24 or newer when used on Node.
 
 ## Security
 

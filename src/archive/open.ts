@@ -13,7 +13,7 @@ import type {
 } from './types.js';
 import type {
   ArchiveAuditOptions,
-  ArchiveInput,
+  ArchiveDataInput,
   ArchiveNormalizeOptions,
   ArchiveReader
 } from './contracts.js';
@@ -87,13 +87,13 @@ const UNTRUSTED_LIMITS: Required<ArchiveLimits> = UNTRUSTED_RESOURCE_LIMITS;
  * if (!report.isSafe) throw new Error("Unsafe archive");
  * ```
  */
-export async function openArchive(input: ArchiveInput, options?: ArchiveOpenOptions): Promise<ArchiveReader> {
+export async function openArchive(input: ArchiveDataInput, options?: ArchiveOpenOptions): Promise<ArchiveReader> {
   return openArchiveWithContext(input, options);
 }
 
 /** @internal Open an archive with transport-specific preflight information. */
 export async function openArchiveWithContext(
-  input: ArchiveInput,
+  input: ArchiveDataInput,
   options?: ArchiveOpenOptions,
   context: ArchiveOpenContext = {}
 ): Promise<ArchiveReader> {
@@ -511,7 +511,7 @@ async function openWithFormat(
   throw new ArchiveError('ARCHIVE_UNSUPPORTED_FORMAT', `Unsupported format: ${format}`);
 }
 
-async function resolveInput(input: ArchiveInput, options?: ArchiveOpenOptions): Promise<Uint8Array> {
+async function resolveInput(input: ArchiveDataInput, options?: ArchiveOpenOptions): Promise<Uint8Array> {
   if (input instanceof Uint8Array) return input;
   if (input instanceof ArrayBuffer) return new Uint8Array(input);
   const maxBytes = resolveInputMaxBytes(options);
@@ -874,7 +874,7 @@ function inferXzEntryName(filename?: string): string {
   return 'data';
 }
 
-function resolveInputKind(input: ArchiveInput, hint?: ArchiveInputKind): ArchiveInputKind {
+function resolveInputKind(input: ArchiveDataInput, hint?: ArchiveInputKind): ArchiveInputKind {
   if (hint) return hint;
   if (input instanceof Uint8Array || input instanceof ArrayBuffer) return 'bytes';
   if (isBlobInput(input)) return 'blob';

@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ArchiveError, createArchiveWriter } from '@ismail-elkorchi/bytefold';
+import {
+  ArchiveError,
+  createArchiveWriter,
+  openArchive as openArchiveNode
+} from '@ismail-elkorchi/bytefold';
 import { ZipError } from '@ismail-elkorchi/bytefold/zip';
-import { openArchive as openArchiveWeb } from '@ismail-elkorchi/bytefold/web';
-import { openArchive as openArchiveNode } from '@ismail-elkorchi/bytefold/node';
+import { openArchive as openArchiveWeb } from '../dist/runtime/web.js';
 
 const ENCODER = new TextEncoder();
 

@@ -18,7 +18,11 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+      "deno": "./dist/runtime/deno.js",
+      "bun": "./dist/runtime/bun.js",
+      "node": "./dist/runtime/node.js",
+      "browser": "./dist/runtime/web.js",
+      "default": "./dist/runtime/web.js"
     },
     "./zip": {
       "types": "./dist/zip/index.d.ts",
@@ -32,32 +36,12 @@
       "types": "./dist/compress/index.d.ts",
       "default": "./dist/compress/index.js"
     },
-    "./archive": {
-      "types": "./dist/archive/index.d.ts",
-      "default": "./dist/archive/index.js"
-    },
-    "./node": {
-      "types": "./dist/node/index.d.ts",
-      "default": "./dist/node/index.js"
-    },
     "./node/zip": {
       "types": "./dist/node/zip/index.d.ts",
       "default": "./dist/node/zip/index.js"
-    },
-    "./deno": {
-      "types": "./dist/deno/index.d.ts",
-      "default": "./dist/deno/index.js"
-    },
-    "./bun": {
-      "types": "./dist/bun/index.d.ts",
-      "default": "./dist/bun/index.js"
-    },
-    "./web": {
-      "types": "./dist/web/index.d.ts",
-      "default": "./dist/web/index.js"
     }
   },
-  "main": "./dist/index.js",
+  "main": "./dist/runtime/node.js",
   "types": "./dist/index.d.ts",
   "files": [
     "dist/",

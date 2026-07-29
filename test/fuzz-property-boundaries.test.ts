@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import zlib from 'node:zlib';
 import fc from 'fast-check';
-import { openArchive } from '@ismail-elkorchi/bytefold/node';
+import { openArchive } from '@ismail-elkorchi/bytefold';
 import { ZipError, ZipReader, ZipWriter } from '@ismail-elkorchi/bytefold/node/zip';
 import { TarReader } from '@ismail-elkorchi/bytefold/tar';
-import { openArchive as openArchiveWeb } from '@ismail-elkorchi/bytefold/web';
+import { openArchive as openArchiveWeb } from '../dist/runtime/web.js';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();

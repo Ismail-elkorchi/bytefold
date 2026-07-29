@@ -1,4 +1,4 @@
-import { openArchive } from "../dist/index.js";
+import { openArchive } from "@ismail-elkorchi/bytefold";
 import { isMain, makeZipBytes, streamToUint8Array } from "./_helpers.mjs";
 
 export async function run() {

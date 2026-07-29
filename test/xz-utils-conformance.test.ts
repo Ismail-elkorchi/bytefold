@@ -1,11 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { CompressionError, createDecompressor } from '@ismail-elkorchi/bytefold/compress';
-import { ArchiveError, extractAll, openArchive } from '@ismail-elkorchi/bytefold/node';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+import { openArchive } from '@ismail-elkorchi/bytefold';
 
 const FIXTURE_ROOT = new URL('../test/fixtures/xz-utils/', import.meta.url);
 const HELLO_XZ = new URL('../test/fixtures/hello.txt.xz', import.meta.url);
@@ -283,97 +281,6 @@ test('xz stream padding is accepted', async () => {
   const output = await decompressBytes(padded, 64);
   const expected = await decompressBytes(data, 64);
   assert.deepEqual(output, expected);
-});
-
-test('xz extractAll is atomic for corrupted streams', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'bytefold-xz-'));
-  const bad = await readFixture('bad-1-check-crc32.xz');
-  await assert.rejects(
-    async () => {
-      await extractAll(bad, dir, { filename: 'bad-1-check-crc32.xz' });
-    },
-    (err: unknown) => err instanceof CompressionError
-  );
-  const target = path.join(dir, 'bad-1-check-crc32');
-  await assert.rejects(async () => {
-    await stat(target);
-  });
-  await rm(dir, { recursive: true, force: true });
-});
-
-test('xz extractAll sanitizes degenerate inferred output names to data', async () => {
-  const payload = new Uint8Array(await readFile(HELLO_XZ));
-  const expected = 'hello from bytefold\n';
-
-  for (const filename of ['..xz', '...xz']) {
-    const dir = await mkdtemp(path.join(tmpdir(), 'bytefold-xz-'));
-    try {
-      await extractAll(payload, dir, { filename });
-      assert.deepEqual(await readdir(dir), ['data']);
-      assert.equal(await readFile(path.join(dir, 'data'), 'utf8'), expected);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  }
-});
-
-test('xz extractAll rejects existing destination files', async () => {
-  const payload = new Uint8Array(await readFile(HELLO_XZ));
-  const dir = await mkdtemp(path.join(tmpdir(), 'bytefold-xz-'));
-  const victim = path.join(dir, 'victim.txt');
-  try {
-    await writeFile(victim, 'host-data', 'utf8');
-    await assert.rejects(
-      async () => {
-        await extractAll(payload, dir, { filename: 'victim.txt.xz' });
-      },
-      (err: unknown) => err instanceof ArchiveError && err.code === 'ARCHIVE_NAME_COLLISION'
-    );
-    assert.equal(await readFile(victim, 'utf8'), 'host-data');
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test('xz extractAll rejects existing destination directories', async () => {
-  const payload = new Uint8Array(await readFile(HELLO_XZ));
-  const dir = await mkdtemp(path.join(tmpdir(), 'bytefold-xz-'));
-  const victim = path.join(dir, 'victim.txt');
-  try {
-    await mkdir(victim, { recursive: true });
-    await assert.rejects(
-      async () => {
-        await extractAll(payload, dir, { filename: 'victim.txt.xz' });
-      },
-      (err: unknown) => err instanceof ArchiveError && err.code === 'ARCHIVE_NAME_COLLISION'
-    );
-    const stats = await stat(victim);
-    assert.ok(stats.isDirectory());
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test('xz extractAll rejects existing destination symlinks', async () => {
-  const payload = new Uint8Array(await readFile(HELLO_XZ));
-  const root = await mkdtemp(path.join(tmpdir(), 'bytefold-xz-'));
-  const dest = path.join(root, 'dest');
-  const external = path.join(root, 'external');
-  const victim = path.join(dest, 'victim.txt');
-  try {
-    await mkdir(dest, { recursive: true });
-    await mkdir(external, { recursive: true });
-    await symlink(external, victim);
-    await assert.rejects(
-      async () => {
-        await extractAll(payload, dest, { filename: 'victim.txt.xz' });
-      },
-      (err: unknown) => err instanceof ArchiveError && err.code === 'ARCHIVE_NAME_COLLISION'
-    );
-    assert.deepEqual(await readdir(external), []);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
 });
 
 async function readFixture(name: string): Promise<Uint8Array> {

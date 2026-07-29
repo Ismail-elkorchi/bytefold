@@ -47,14 +47,27 @@ test('default entrypoints avoid node:* imports at module evaluation', async () =
     'src/compress/index.ts',
     'src/zip/index.ts',
     'src/tar/index.ts',
-    'src/deno/index.ts',
-    'src/bun/index.ts',
-    'src/web/index.ts',
+    'src/runtime/node.ts',
+    'src/runtime/deno.ts',
+    'src/runtime/bun.ts',
+    'src/runtime/web.ts',
     'mod.ts'
   ];
   const importNode = /^\s*import\s+.*from\s+['"]node:/m;
   for (const file of entrypoints) {
     const text = await readFile(new URL(file, ROOT), 'utf8');
     assert.ok(!importNode.test(text), `${file} imports node:*`);
+  }
+});
+
+test('the package root selects one stable facade for every runtime', async () => {
+  const packageJson = JSON.parse(await readFile(new URL('package.json', ROOT), 'utf8')) as {
+    exports?: Record<string, unknown>;
+  };
+  const rootExport = packageJson.exports?.['.'];
+  assert.ok(rootExport && typeof rootExport === 'object' && !Array.isArray(rootExport));
+  assert.deepEqual(Object.keys(rootExport), ['types', 'deno', 'bun', 'node', 'browser', 'default']);
+  for (const removed of ['./archive', './node', './deno', './bun', './web']) {
+    assert.equal(packageJson.exports?.[removed], undefined, `${removed} must not be public`);
   }
 });

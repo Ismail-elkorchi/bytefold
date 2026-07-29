@@ -6,8 +6,9 @@
 
 - Simplified the public reader, writer, report, error, safety-profile, and
   compression contracts. See [MIGRATION.md](MIGRATION.md) for replacements.
-- Kept root and runtime entrypoints focused on high-level operations; advanced
-  ZIP and TAR APIs now live only on their format subpaths.
+- Replaced separate runtime entrypoints with one package root selected through
+  Node, Deno, Bun, browser, and default export conditions.
+- Kept advanced ZIP and TAR APIs on their format subpaths.
 - Archive and compression façades now delegate to separate contracts,
   orchestration, capability, and runtime transport modules.
 - Runtime codec availability is discovered from the current environment instead
@@ -29,6 +30,9 @@
   fields.
 - Removed misleading reader and writer capabilities, untyped option bags,
   private state hidden in public options, and test-only runtime exports.
+- Removed the `/archive`, `/node`, `/deno`, `/bun`, and `/web` entrypoints,
+  duplicated Deno/Bun file helpers, Node stream adapters, and the misleading
+  XZ-only facade `extractAll()`.
 - Removed the static `@ismail-elkorchi/bytefold/support` entrypoint.
 
 ## 0.8.1

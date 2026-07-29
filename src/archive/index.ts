@@ -8,7 +8,7 @@ export { openArchive } from './open.js';
 export { createArchiveWriter } from './writer.js';
 export type {
   ArchiveAuditOptions,
-  ArchiveInput,
+  ArchiveDataInput,
   ArchiveNormalizeOptions,
   ArchiveReader,
   ArchiveWriter,

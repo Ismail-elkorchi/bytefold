@@ -6,9 +6,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as zlib from 'node:zlib';
-import { createArchiveWriter } from '@ismail-elkorchi/bytefold';
+import { ArchiveError, createArchiveWriter, openArchive } from '@ismail-elkorchi/bytefold';
 import { TarReader } from '@ismail-elkorchi/bytefold/tar';
-import { ArchiveError, openArchive } from '@ismail-elkorchi/bytefold/node';
 
 type NodeOpenOptions = NonNullable<Parameters<typeof openArchive>[1]>;
 

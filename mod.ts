@@ -30,4 +30,4 @@
  *
  * @module
  */
-export * from './src/index.ts';
+export * from './src/runtime/deno.ts';

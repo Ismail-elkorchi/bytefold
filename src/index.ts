@@ -1,8 +1,25 @@
 /**
  * Primary bytefold entrypoint exports for archive and compression APIs.
  */
-/** Archive open/read/write primitives and adapters. */
-export * from './archive/index.js';
+/** Open archives through the transport selected for the current runtime. */
+export { openArchive } from './web/index.js';
+/** Create archive writers over standard Web writable streams. */
+export { createArchiveWriter } from './archive/index.js';
+/** Runtime-independent archive input type. */
+export type { ArchiveInput } from './archive/contracts.js';
+/** Archive reader and writer contracts. */
+export type {
+  ArchiveAuditOptions,
+  ArchiveNormalizeOptions,
+  ArchiveReader,
+  ArchiveWriter,
+  ArchiveWriterAddOptions,
+  ArchiveWriterEntryType,
+  ArchiveWriterFormat,
+  ArchiveWriterOptions,
+  ArchiveWriterSource,
+  ArchiveWriterZip64Mode
+} from './archive/index.js';
 /** Typed archive error class. */
 export { ArchiveError } from './archive/errors.js';
 /** Stable archive error code union. */

@@ -8,14 +8,15 @@
 - `src/compress/**`: public compression façade, capability policy, and transform orchestration.
 - `src/compression/**`: backend selection and pure-JS codecs (XZ, bzip2, Deflate64).
 - `src/streams/**`: stream utilities, adapters, and emission invariants.
-- `src/node/**`, `src/deno/**`, `src/bun/**`: runtime-specific adapters (opt-in entrypoints).
+- `src/runtime/**`: stable root facades selected by package export conditions.
+- `src/node/**`, `src/deno/**`, `src/bun/**`, `src/web/**`: internal transport adapters.
 
 ## Data flow (read path)
 
 1. Input bytes/stream → `openArchive` detection.
 2. Format reader parses headers and yields entries.
 3. Entry `open()` returns a `ReadableStream` that composes: decompressor → limits → CRC → progress.
-4. Callers consume bytes or `extractAll` writes outputs.
+4. Callers consume entry streams; the advanced Node ZIP API can extract to the filesystem.
 
 ## Data flow (write path)
 
@@ -26,10 +27,11 @@
 
 - Pure-JS codec implementations prioritize portability and deterministic behavior
   over native-addon peak throughput.
-- Runtime adapters are opt-in entrypoints to keep default imports free from
-  `node:*` coupling.
-- Format-specific APIs are opt-in subpaths; root and runtime façade entrypoints
-  do not duplicate the full ZIP/TAR export surfaces.
+- Runtime selection happens at package resolution. Every condition exposes the
+  same facade, and the Node condition loads `node:*` code only when archive
+  opening needs the Node transport.
+- Format-specific APIs are opt-in subpaths; the root does not duplicate the
+  full ZIP/TAR export surfaces.
 - Safety profiles bias toward explicit typed failures for untrusted input rather
   than permissive best-effort extraction.
 

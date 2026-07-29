@@ -1,5 +1,5 @@
-import { ArchiveError, openArchive } from "../dist/index.js";
-import { ZipError } from "../dist/zip/index.js";
+import { ArchiveError, openArchive } from "@ismail-elkorchi/bytefold";
+import { ZipError } from "@ismail-elkorchi/bytefold/zip";
 import { isMain, makeZipBytes } from "./_helpers.mjs";
 
 export async function run() {

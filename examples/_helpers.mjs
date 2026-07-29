@@ -1,5 +1,5 @@
 import { pathToFileURL } from "node:url";
-import { createArchiveWriter } from "../dist/archive/index.js";
+import { createArchiveWriter } from "@ismail-elkorchi/bytefold";
 
 const encoder = new TextEncoder();
 

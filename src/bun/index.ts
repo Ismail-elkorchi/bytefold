@@ -4,7 +4,7 @@ import {
   openArchiveWithContext,
   type ArchivePreflightResourceInfo
 } from '../archive/open.js';
-import type { ArchiveReader } from '../archive/contracts.js';
+import type { ArchiveInput, ArchiveReader } from '../archive/contracts.js';
 import { CompressionError } from '../compress/errors.js';
 import { ArchiveError } from '../archive/errors.js';
 import { ZipError } from '../errors.js';
@@ -15,10 +15,6 @@ import { mapHttpErrorToArchiveError } from '../archive/httpArchiveErrors.js';
 import { resolveXzDictionaryLimit, resolveXzPreflightLimits, shouldPreflightXz } from '../archive/xzPreflight.js';
 import { isZipSignature, shouldPreflightZip } from '../archive/zipPreflight.js';
 import { throwIfAborted } from '../abort.js';
-import { ZipReader } from '../reader/ZipReader.js';
-import { ZipWriter } from '../writer/ZipWriter.js';
-import { TarReader } from '../tar/TarReader.js';
-import { TarWriter } from '../tar/TarWriter.js';
 import { readResponseBytes, resolveInputMaxBytes } from '../streams/response.js';
 import {
   buildArchiveZipDetection as buildZipDetection,
@@ -29,30 +25,8 @@ import {
 
 type BunFile = { arrayBuffer: () => Promise<ArrayBuffer>; size?: number; slice?: (start: number, end?: number) => BunFile };
 type BunApi = {
-  file: (path: string) => BunFile;
-  write: (path: string, data: Uint8Array) => Promise<unknown> | unknown;
+  file: (path: string | URL) => BunFile;
 };
-
-/** Typed archive error class for Bun runtime adapters. */
-export { ArchiveError } from '../archive/errors.js';
-/** Archive report/input/options/domain types for Bun runtime adapters. */
-export type {
-  ArchiveAuditReport,
-  ArchiveDetectionReport,
-  ArchiveEntry,
-  ArchiveFormat,
-  ArchiveInputKind,
-  ArchiveIssue,
-  ArchiveIssueSeverity,
-  ArchiveLimits,
-  ArchiveNormalizeReport,
-  ArchiveOpenOptions,
-  SafetyProfile
-} from '../archive/types.js';
-/** Unified archive reader/writer types. */
-export type { ArchiveReader, ArchiveWriter } from '../archive/index.js';
-/** Create archive writers from Bun runtime entrypoint. */
-export { createArchiveWriter } from '../archive/index.js';
 
 const BunGlobal = (globalThis as { Bun?: BunApi }).Bun;
 
@@ -63,11 +37,8 @@ function requireBun(): BunApi {
   return BunGlobal;
 }
 
-/** Inputs accepted by the Bun runtime adapter. */
-export type BunArchiveInput = Uint8Array | ArrayBuffer | Blob | ReadableStream<Uint8Array> | string | URL;
-
 /** Open an archive input through Bun runtime facilities. */
-export async function openArchive(input: BunArchiveInput, options?: ArchiveOpenOptions): Promise<ArchiveReader> {
+export async function openArchive(input: ArchiveInput, options?: ArchiveOpenOptions): Promise<ArchiveReader> {
   if (input instanceof Uint8Array || input instanceof ArrayBuffer) {
     return openArchiveCore(input, {
       ...options,
@@ -82,24 +53,29 @@ export async function openArchive(input: BunArchiveInput, options?: ArchiveOpenO
   }
   if (typeof input === 'string' || input instanceof URL) {
     const remoteUrl = resolveRemoteArchiveUrl(input, options);
-    const isHttp = remoteUrl !== null;
-    const path = isHttp ? remoteUrl.toString() : typeof input === 'string' ? input : input.toString();
-    const filename = options?.filename ?? (isHttp ? inferFilenameFromUrl(path) : path);
+    const filename =
+      options?.filename ??
+      (remoteUrl
+        ? inferFilenameFromUrl(remoteUrl.toString())
+        : input instanceof URL
+          ? input.pathname
+          : input);
     const formatOption = options?.format ?? 'auto';
-    if (isHttp) {
+    if (remoteUrl) {
+      const url = remoteUrl.toString();
       if (shouldPreflightZip(formatOption, filename)) {
         const detection = buildZipDetection(
           'url',
           formatOption === 'zip' ? 'forced' : 'filename'
         );
         const reader = wrapRandomAccessForZip(
-          new HttpRandomAccess(path, resolveZipHttpOptions(options, { blockSize: 32 * 1024, maxBlocks: 4 }))
+          new HttpRandomAccess(url, resolveZipHttpOptions(options, { blockSize: 32 * 1024, maxBlocks: 4 }))
         );
         return openZipFromRandomAccess(reader, detection, options);
       }
       if (formatOption === 'auto') {
         const reader = wrapRandomAccessForZip(
-          new HttpRandomAccess(path, resolveZipHttpOptions(options, { blockSize: 32 * 1024, maxBlocks: 4 }))
+          new HttpRandomAccess(url, resolveZipHttpOptions(options, { blockSize: 32 * 1024, maxBlocks: 4 }))
         );
         try {
           const signature = await reader.read(0n, 4, options?.signal);
@@ -116,8 +92,8 @@ export async function openArchive(input: BunArchiveInput, options?: ArchiveOpenO
         }
         await reader.close();
       }
-      const preflight = await preflightSeekableXzHttp(path, filename, options);
-      const response = await fetch(path, options?.signal ? { signal: options.signal } : undefined);
+      const preflight = await preflightSeekableXzHttp(url, filename, options);
+      const response = await fetch(url, options?.signal ? { signal: options.signal } : undefined);
       if (!response.ok) {
         throw new ArchiveError('ARCHIVE_BAD_HEADER', `Unexpected HTTP status ${response.status}`);
       }
@@ -136,16 +112,17 @@ export async function openArchive(input: BunArchiveInput, options?: ArchiveOpenO
         preflight ? { preflight } : {}
       );
     }
+    const filePath = input;
     if (shouldPreflightZip(formatOption, filename)) {
       const detection = buildZipDetection(
         input instanceof URL ? 'url' : 'file',
         formatOption === 'zip' ? 'forced' : 'filename'
       );
-      const reader = await BunFileRandomAccess.fromPath(path);
+      const reader = await BunFileRandomAccess.fromPath(filePath);
       return openZipFromRandomAccess(reader, detection, options);
     }
     if (formatOption === 'auto') {
-      const reader = await BunFileRandomAccess.fromPath(path);
+      const reader = await BunFileRandomAccess.fromPath(filePath);
       try {
         const signature = await reader.read(0n, 4, options?.signal);
         if (isZipSignature(signature)) {
@@ -158,14 +135,14 @@ export async function openArchive(input: BunArchiveInput, options?: ArchiveOpenO
       }
       await reader.close();
     }
-    const preflight = await preflightSeekableXzFile(path, filename, options);
-    const data = new Uint8Array(await requireBun().file(path).arrayBuffer());
+    const preflight = await preflightSeekableXzFile(filePath, filename, options);
+    const data = new Uint8Array(await requireBun().file(filePath).arrayBuffer());
     return openArchiveWithContext(
       data,
       {
         ...options,
         ...(options?.inputKind ? {} : { inputKind: input instanceof URL ? 'url' : 'file' }),
-        ...(options?.filename ? {} : { filename: path })
+        ...(options?.filename ? {} : { filename })
       },
       preflight ? { preflight } : {}
     );
@@ -174,56 +151,6 @@ export async function openArchive(input: BunArchiveInput, options?: ArchiveOpenO
     ...options,
     ...(options?.inputKind ? {} : { inputKind: 'stream' })
   });
-}
-
-/** Open a ZIP archive from a filesystem path. */
-export async function zipFromFile(
-  path: string,
-  options?: Parameters<typeof ZipReader.fromRandomAccess>[1]
-): Promise<ZipReader> {
-  const reader = await BunFileRandomAccess.fromPath(path);
-  try {
-    return await ZipReader.fromRandomAccess(reader, options);
-  } catch (err) {
-    await reader.close().catch(() => {});
-    throw err;
-  }
-}
-
-/** Open a TAR archive from a filesystem path. */
-export async function tarFromFile(
-  path: string,
-  options?: Parameters<typeof TarReader.fromUint8Array>[1]
-): Promise<TarReader> {
-  const data = new Uint8Array(await requireBun().file(path).arrayBuffer());
-  return TarReader.fromUint8Array(data, options);
-}
-
-/** Create a ZIP writer that writes to a filesystem path. */
-export async function zipToFile(
-  path: string,
-  options?: Parameters<typeof ZipWriter.toWritable>[1]
-): Promise<ZipWriter> {
-  const chunks: Uint8Array[] = [];
-  const writable = new WritableStream<Uint8Array>({
-    write(chunk) {
-      chunks.push(chunk);
-    }
-  });
-  const writer = ZipWriter.toWritable(writable, options);
-  const close = writer.close.bind(writer);
-  writer.close = async (...args: Parameters<typeof close>) => {
-    await close(...args);
-    const size = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
-    const out = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-      out.set(chunk, offset);
-      offset += chunk.length;
-    }
-    await requireBun().write(path, out);
-  };
-  return writer;
 }
 
 function resolveRemoteArchiveUrl(value: string | URL, options?: ArchiveOpenOptions): URL | null {
@@ -299,7 +226,7 @@ async function preflightSeekableXzHttp(
 }
 
 async function preflightSeekableXzFile(
-  path: string,
+  path: string | URL,
   filename: string,
   options?: ArchiveOpenOptions
 ): Promise<ArchivePreflightResourceInfo | undefined> {
@@ -405,7 +332,7 @@ function buildXzPreflightError(
 class BunFileRandomAccess implements RandomAccess {
   private constructor(private readonly file: BunFile, private readonly sizeValue: bigint) {}
 
-  static async fromPath(path: string): Promise<BunFileRandomAccess> {
+  static async fromPath(path: string | URL): Promise<BunFileRandomAccess> {
     const file = requireBun().file(path);
     const size = typeof file.size === 'number' ? file.size : Number((await file.arrayBuffer()).byteLength);
     return new BunFileRandomAccess(file, BigInt(size));
@@ -431,31 +358,4 @@ class BunFileRandomAccess implements RandomAccess {
   async close(): Promise<void> {
     return;
   }
-}
-
-/** Create a TAR writer that writes to a filesystem path. */
-export async function tarToFile(
-  path: string,
-  options?: Parameters<typeof TarWriter.toWritable>[1]
-): Promise<TarWriter> {
-  const chunks: Uint8Array[] = [];
-  const writable = new WritableStream<Uint8Array>({
-    write(chunk) {
-      chunks.push(chunk);
-    }
-  });
-  const writer = TarWriter.toWritable(writable, options);
-  const close = writer.close.bind(writer);
-  writer.close = async (...args: Parameters<typeof close>) => {
-    await close(...args);
-    const size = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
-    const out = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-      out.set(chunk, offset);
-      offset += chunk.length;
-    }
-    await requireBun().write(path, out);
-  };
-  return writer;
 }

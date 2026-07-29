@@ -4,6 +4,7 @@ test/fixtures/** binary
 
 # Fixture provenance is documentation, not fixture payload.
 test/fixtures/**/THIRD_PARTY.md text diff eol=lf
+test/fixtures/export-surface.json text diff eol=lf
 
 # Text fixtures used as expected byte snapshots must always be LF.
 test/fixtures/expected/** text eol=lf

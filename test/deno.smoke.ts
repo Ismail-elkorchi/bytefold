@@ -1,10 +1,8 @@
 import {
   openArchive as openArchiveBase,
-  tarToFile,
-  zipToFile,
   createArchiveWriter,
   ArchiveError
-} from '../dist/deno/index.js';
+} from '../dist/runtime/deno.js';
 import { TarWriter } from '../dist/tar/index.js';
 import { ZipError } from '../dist/zip/index.js';
 import {
@@ -56,6 +54,39 @@ function concatChunks(chunks: Uint8Array[]): Uint8Array {
     offset += chunk.length;
   }
   return out;
+}
+
+async function writeZipFile(
+  filePath: string,
+  entries: Array<{
+    name: string;
+    data: Uint8Array;
+    options?: { method?: number; mtime?: Date };
+  }>
+): Promise<void> {
+  const chunks: Uint8Array[] = [];
+  const writer = createArchiveWriter('zip', new WritableStream({
+    write(chunk: Uint8Array) {
+      chunks.push(chunk.slice());
+    }
+  }));
+  for (const entry of entries) {
+    await writer.add(entry.name, entry.data, entry.options);
+  }
+  await writer.close();
+  await Deno.writeFile(filePath, concatChunks(chunks));
+}
+
+async function writeTarFile(filePath: string, name: string, data: Uint8Array): Promise<void> {
+  const chunks: Uint8Array[] = [];
+  const writer = createArchiveWriter('tar', new WritableStream({
+    write(chunk: Uint8Array) {
+      chunks.push(chunk.slice());
+    }
+  }));
+  await writer.add(name, data);
+  await writer.close();
+  await Deno.writeFile(filePath, concatChunks(chunks));
 }
 
 function blobPartFromBytes(bytes: Uint8Array): ArrayBuffer {
@@ -705,7 +736,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
   const denoVersion = Deno.version?.deno;
   if (!denoVersion) throw new Error('Deno.version missing');
   assertVersion('deno', denoVersion, versions.deno?.floor ?? '1.23.0');
-  const coreUrl = new URL('../dist/index.js', import.meta.url);
+  const coreUrl = new URL('../dist/runtime/deno.js', import.meta.url);
   const coreModule = await import(coreUrl.href);
   if (typeof coreModule.openArchive !== 'function') throw new Error('default entrypoint missing openArchive');
   const coreSource = new TextDecoder().decode(await Deno.readFile(coreUrl.pathname));
@@ -718,13 +749,8 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
   const tarPath = `${tmp}/smoke.tar`;
   const tgzPath = `${tmp}/smoke.tgz`;
 
-  const zipWriter = await zipToFile(zipPath);
-  await zipWriter.add('hello.txt', encoder.encode('hello deno'));
-  await zipWriter.close();
-
-  const tarWriter = await tarToFile(tarPath);
-  await tarWriter.add('greet.txt', encoder.encode('hello tar'));
-  await tarWriter.close();
+  await writeZipFile(zipPath, [{ name: 'hello.txt', data: encoder.encode('hello deno') }]);
+  await writeTarFile(tarPath, 'greet.txt', encoder.encode('hello tar'));
 
   const tarChunks: Uint8Array[] = [];
   const tarWritable = new WritableStream<Uint8Array>({
@@ -1802,10 +1828,10 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
     for (let i = 0; i < bigPayload.length; i += 1) bigPayload[i] = i & 0xff;
     const smallPayload = encoder.encode('bytefold-zip-url-small');
     const bigZipPath = `${tmp}/zip-url-big.zip`;
-    const bigWriter = await zipToFile(bigZipPath);
-    await bigWriter.add('big.bin', bigPayload, { method: 0, mtime: new Date(0) });
-    await bigWriter.add('small.txt', smallPayload, { method: 0, mtime: new Date(0) });
-    await bigWriter.close();
+    await writeZipFile(bigZipPath, [
+      { name: 'big.bin', data: bigPayload, options: { method: 0, mtime: new Date(0) } },
+      { name: 'small.txt', data: smallPayload, options: { method: 0, mtime: new Date(0) } }
+    ]);
     const bigZipBytes = await Deno.readFile(bigZipPath);
 
     const budget = zipBudgetFor(bigZipBytes.length);

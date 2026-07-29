@@ -1,9 +1,10 @@
 # Inspect a browser upload
 
-The web entrypoint accepts `Blob` and `File` objects directly:
+The package root selects the browser implementation and accepts `Blob` and
+`File` objects directly:
 
 ```ts
-import { openArchive } from "@ismail-elkorchi/bytefold/web";
+import { openArchive } from "@ismail-elkorchi/bytefold";
 
 const file = input.files?.[0];
 if (!file) throw new Error("Choose an archive");
