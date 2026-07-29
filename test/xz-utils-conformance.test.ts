@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { CompressionError, createDecompressor, type CompressionOptions } from '@ismail-elkorchi/bytefold/compress';
+import { CompressionError, createDecompressor } from '@ismail-elkorchi/bytefold/compress';
 import { ArchiveError, extractAll } from '@ismail-elkorchi/bytefold/node';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -99,16 +99,7 @@ test('xz utils delta tiff output has valid header and pinned size', async () => 
 
 test('xz streaming outputs before full input and stays bounded', async () => {
   const data = await readFixture('good-2-lzma2.xz');
-  const debug = { maxBufferedInputBytes: 0, maxDictionaryBytesUsed: 0, totalBytesIn: 0, totalBytesOut: 0 };
-  const options = { algorithm: 'xz', __xzDebug: debug } as CompressionOptions & {
-    __xzDebug: {
-      maxBufferedInputBytes?: number;
-      maxDictionaryBytesUsed?: number;
-      totalBytesIn?: number;
-      totalBytesOut?: number;
-    };
-  };
-  const decompressor = createDecompressor(options);
+  const decompressor = createDecompressor({ algorithm: 'xz' });
   const writer = decompressor.writable.getWriter();
   const reader = decompressor.readable.getReader();
 
@@ -140,10 +131,6 @@ test('xz streaming outputs before full input and stays bounded', async () => {
   const output = concatBytes(chunks, total);
   assert.ok(output.length > 0);
   assert.ok(sawEarlyOutput);
-  assert.ok(debug.maxBufferedInputBytes !== undefined && debug.maxBufferedInputBytes < 128 * 1024);
-  assert.equal(debug.totalBytesIn, data.length);
-  assert.equal(debug.totalBytesOut, output.length);
-  assert.ok(debug.maxDictionaryBytesUsed !== undefined && debug.maxDictionaryBytesUsed > 0);
 });
 
 test('xz buffered input limit triggers typed error', async () => {

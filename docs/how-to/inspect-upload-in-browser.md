@@ -18,9 +18,9 @@ import { openArchive } from "@ismail-elkorchi/bytefold/web";
 const file = input.files?.[0];
 if (!file) throw new Error("No file selected");
 
-const reader = await openArchive(file, { profile: "agent" });
-const report = await reader.audit({ profile: "agent" });
-if (!report.ok) throw new Error("Upload audit failed");
+const reader = await openArchive(file, { safetyProfile: "untrusted" });
+const report = await reader.audit();
+if (!report.isSafe) throw new Error("Upload audit failed");
 
 for await (const entry of reader.entries()) {
   console.log(entry.name, entry.size.toString());

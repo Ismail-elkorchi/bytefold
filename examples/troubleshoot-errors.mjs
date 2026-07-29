@@ -5,7 +5,7 @@
  * Run:
  * - `node examples/troubleshoot-errors.mjs`
  * Expected output:
- * - JSON object with `{ ok: true, name, code, message }`.
+ * - JSON object with `{ isSuccessful: true, name, code, message }`.
  * Safety notes:
  * - Uses an in-memory invalid payload; no filesystem or network access.
  */
@@ -13,7 +13,7 @@ import { ArchiveError, ZipError, openArchive } from "../dist/index.js";
 
 export async function run() {
   try {
-    await openArchive(new TextEncoder().encode("not-an-archive"), { profile: "strict" });
+    await openArchive(new TextEncoder().encode("not-an-archive"), { safetyProfile: "strict" });
     throw new Error("Expected unsupported input to fail.");
   } catch (error) {
     if (!(error instanceof ArchiveError || error instanceof ZipError)) {
@@ -21,7 +21,7 @@ export async function run() {
     }
 
     const payload = {
-      ok: true,
+      isSuccessful: true,
       name: error.name,
       code: error.code,
       message: error.message,

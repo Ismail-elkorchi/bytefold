@@ -2,11 +2,11 @@ import { createCompressTransform, createDecompressTransform, type CompressionPro
 import { ZipError } from '../errors.js';
 import { CompressionError } from './errors.js';
 import type { CompressionAlgorithm, CompressionCapabilities, CompressionOptions } from './types.js';
-import { BYTEFOLD_REPORT_SCHEMA_VERSION } from '../reportSchema.js';
 import type { ResourceLimits } from '../limits.js';
+import { supportsWebCompressionStream } from '../compression/webStreams.js';
 
-/** Compression algorithm/options/capabilities/profile types. */
-export type { CompressionAlgorithm, CompressionCapabilities, CompressionOptions, CompressionProfile } from './types.js';
+/** Compression algorithm, options, capabilities, and safety-profile types. */
+export type { CompressionAlgorithm, CompressionCapabilities, CompressionOptions, SafetyProfile } from './types.js';
 /** Compression backend and progress-event contract types. */
 export type { CompressionBackend, CompressionProgressEvent } from './types.js';
 /** Typed compression-domain error class. */
@@ -21,45 +21,49 @@ const WEB_PROBES: WebProbeResults | null =
 /** Inspect compression support in the current runtime. */
 export function getCompressionCapabilities(): CompressionCapabilities {
   const runtime = RUNTIME;
-  const notes: string[] = [];
-  const noteSet = new Set<string>();
-  const addNote = (note: string) => {
-    if (!noteSet.has(note)) {
-      noteSet.add(note);
-      notes.push(note);
+  const limitations: string[] = [];
+  const limitationSet = new Set<string>();
+  const addLimitation = (limitation: string) => {
+    if (!limitationSet.has(limitation)) {
+      limitationSet.add(limitation);
+      limitations.push(limitation);
     }
   };
-  const algorithms = {
-    gzip: { compress: false, decompress: false, backend: 'none' },
-    deflate: { compress: false, decompress: false, backend: 'none' },
-    'deflate-raw': { compress: false, decompress: false, backend: 'none' },
-    brotli: { compress: false, decompress: false, backend: 'none' },
-    zstd: { compress: false, decompress: false, backend: 'none' },
-    bzip2: { compress: false, decompress: true, backend: 'pure-js' },
-    xz: { compress: false, decompress: true, backend: 'pure-js' }
-  } as CompressionCapabilities['algorithms'];
+  const algorithms: CompressionCapabilities['algorithms'] = {
+    gzip: { canCompress: false, canDecompress: false, backend: 'none' },
+    deflate: { canCompress: false, canDecompress: false, backend: 'none' },
+    'deflate-raw': { canCompress: false, canDecompress: false, backend: 'none' },
+    brotli: { canCompress: false, canDecompress: false, backend: 'none' },
+    zstd: { canCompress: false, canDecompress: false, backend: 'none' },
+    bzip2: { canCompress: false, canDecompress: true, backend: 'pure-js' },
+    xz: { canCompress: false, canDecompress: true, backend: 'pure-js' }
+  };
 
   for (const algorithm of Object.keys(algorithms) as CompressionAlgorithm[]) {
     if (algorithm === 'bzip2') continue;
     if (algorithm === 'xz') continue;
     if (runtime === 'node') {
       const nodeSupport = probeNodeCompression(algorithm);
-      const nodeCompress = nodeSupport?.compress ?? false;
-      const nodeDecompress = nodeSupport?.decompress ?? false;
+      const nodeCompress = nodeSupport?.canCompress ?? false;
+      const nodeDecompress = nodeSupport?.canDecompress ?? false;
       if (nodeCompress || nodeDecompress) {
         algorithms[algorithm] = {
-          compress: nodeCompress,
-          decompress: nodeDecompress,
+          canCompress: nodeCompress,
+          canDecompress: nodeDecompress,
           backend: 'node-zlib'
         };
         continue;
       }
     }
-    const webSupport = WEB_PROBES && WEB_PROBES[algorithm] ? WEB_PROBES[algorithm] : { compress: false, decompress: false, backend: 'none' as const };
-    if (webSupport.compress || webSupport.decompress) {
+    const webSupport = WEB_PROBES?.[algorithm] ?? {
+      canCompress: false,
+      canDecompress: false,
+      backend: 'none' as const
+    };
+    if (webSupport.canCompress || webSupport.canDecompress) {
       algorithms[algorithm] = {
-        compress: webSupport.compress,
-        decompress: webSupport.decompress,
+        canCompress: webSupport.canCompress,
+        canDecompress: webSupport.canDecompress,
         backend: webSupport.backend
       };
     }
@@ -67,26 +71,28 @@ export function getCompressionCapabilities(): CompressionCapabilities {
 
   if (runtime === 'deno') {
     if (
-      algorithms.brotli.compress ||
-      algorithms.brotli.decompress ||
-      algorithms.zstd.compress ||
-      algorithms.zstd.decompress
+      algorithms.brotli.canCompress ||
+      algorithms.brotli.canDecompress ||
+      algorithms.zstd.canCompress ||
+      algorithms.zstd.canDecompress
     ) {
-      addNote('Brotli and zstd are disabled on Deno for deterministic support.');
+      addLimitation('Brotli and zstd are disabled on Deno for deterministic support.');
     }
-    algorithms.brotli = { compress: false, decompress: false, backend: 'none' };
-    algorithms.zstd = { compress: false, decompress: false, backend: 'none' };
+    algorithms.brotli = { canCompress: false, canDecompress: false, backend: 'none' };
+    algorithms.zstd = { canCompress: false, canDecompress: false, backend: 'none' };
   }
 
   if (runtime !== 'node' && WEB_PROBES?.note) {
-    addNote(WEB_PROBES.note);
+    addLimitation(WEB_PROBES.note);
   }
 
-  return { schemaVersion: BYTEFOLD_REPORT_SCHEMA_VERSION, runtime, algorithms, notes };
+  return { runtime, algorithms, limitations };
 }
 
-/** Create a TransformStream that compresses chunks with the selected algorithm. */
-export function createCompressor(options: CompressionOptions): TransformStream<Uint8Array, Uint8Array> {
+/** Create a readable/writable pair that compresses chunks with the selected algorithm. */
+export function createCompressor(
+  options: CompressionOptions
+): ReadableWritablePair<Uint8Array, Uint8Array> {
   ensureSupported(options.algorithm, 'compress');
   const resolved = resolveCompressionLimits(options);
   const transformPromise = createCompressTransform({
@@ -98,7 +104,7 @@ export function createCompressor(options: CompressionOptions): TransformStream<U
     ...(resolved.maxCompressionRatio !== undefined ? { maxCompressionRatio: resolved.maxCompressionRatio } : {}),
     ...(resolved.maxDictionaryBytes !== undefined ? { maxDictionaryBytes: resolved.maxDictionaryBytes } : {}),
     ...(resolved.maxBufferedInputBytes !== undefined ? { maxBufferedInputBytes: resolved.maxBufferedInputBytes } : {}),
-    ...(options.profile ? { profile: options.profile } : {}),
+    ...(options.safetyProfile ? { safetyProfile: options.safetyProfile } : {}),
     ...(options.onProgress
       ? {
           onProgress: (event: CompressionProgress) =>
@@ -116,18 +122,12 @@ export function createCompressor(options: CompressionOptions): TransformStream<U
   return createLazyTransform(transformPromise);
 }
 
-/** Create a TransformStream that decompresses chunks with the selected algorithm. */
-export function createDecompressor(options: CompressionOptions): TransformStream<Uint8Array, Uint8Array> {
+/** Create a readable/writable pair that decompresses chunks with the selected algorithm. */
+export function createDecompressor(
+  options: CompressionOptions
+): ReadableWritablePair<Uint8Array, Uint8Array> {
   ensureSupported(options.algorithm, 'decompress');
   const resolved = resolveCompressionLimits(options);
-  const debug = (options as {
-    __xzDebug?: {
-      maxBufferedInputBytes?: number;
-      maxDictionaryBytesUsed?: number;
-      totalBytesIn?: number;
-      totalBytesOut?: number;
-    };
-  }).__xzDebug;
   const transformPromise = createDecompressTransform({
     algorithm: options.algorithm,
     ...(options.signal ? { signal: options.signal } : {}),
@@ -136,8 +136,7 @@ export function createDecompressor(options: CompressionOptions): TransformStream
     ...(resolved.maxDictionaryBytes !== undefined ? { maxDictionaryBytes: resolved.maxDictionaryBytes } : {}),
     ...(resolved.maxBufferedInputBytes !== undefined ? { maxBufferedInputBytes: resolved.maxBufferedInputBytes } : {}),
     ...(resolved.maxBzip2BlockSize !== undefined ? { maxBzip2BlockSize: resolved.maxBzip2BlockSize } : {}),
-    ...(debug ? { __xzDebug: debug } : {}),
-    ...(options.profile ? { profile: options.profile } : {}),
+    ...(options.safetyProfile ? { safetyProfile: options.safetyProfile } : {}),
     ...(options.onProgress
       ? {
           onProgress: (event: CompressionProgress) =>
@@ -213,13 +212,13 @@ function mapCompressionError(algorithm: CompressionAlgorithm, err: unknown): Com
 }
 
 function applyDecompressionGuards(
-  transform: TransformStream<Uint8Array, Uint8Array>,
+  transform: ReadableWritablePair<Uint8Array, Uint8Array>,
   algorithm: CompressionAlgorithm,
   limits: {
     maxOutputBytes?: bigint | number;
     maxCompressionRatio?: number;
   }
-): TransformStream<Uint8Array, Uint8Array> {
+): ReadableWritablePair<Uint8Array, Uint8Array> {
   const outputLimit = limits.maxOutputBytes !== undefined ? toBigInt(limits.maxOutputBytes) : undefined;
   const ratioLimit = limits.maxCompressionRatio;
   if (outputLimit === undefined && ratioLimit === undefined) {
@@ -280,7 +279,7 @@ function applyDecompressionGuards(
   return {
     readable: transform.readable.pipeThrough(limiter),
     writable: guardedWritable
-  } as TransformStream<Uint8Array, Uint8Array>;
+  };
 }
 
 function toBigInt(value: bigint | number): bigint {
@@ -310,7 +309,10 @@ type CompressionMode = 'compress' | 'decompress';
 
 function ensureSupported(algorithm: CompressionAlgorithm, mode: CompressionMode): void {
   const caps = getCompressionCapabilities();
-  const supported = mode === 'compress' ? caps.algorithms[algorithm].compress : caps.algorithms[algorithm].decompress;
+  const supported =
+    mode === 'compress'
+      ? caps.algorithms[algorithm].canCompress
+      : caps.algorithms[algorithm].canDecompress;
   if (!supported) {
     throw new CompressionError(
       'COMPRESSION_UNSUPPORTED_ALGORITHM',
@@ -322,7 +324,7 @@ function ensureSupported(algorithm: CompressionAlgorithm, mode: CompressionMode)
 
 function createLazyTransform(
   pairPromise: Promise<ReadableWritablePair<Uint8Array, Uint8Array>>
-): TransformStream<Uint8Array, Uint8Array> {
+): ReadableWritablePair<Uint8Array, Uint8Array> {
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   let writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
 
@@ -364,7 +366,7 @@ function createLazyTransform(
     }
   });
 
-  return { readable, writable } as TransformStream<Uint8Array, Uint8Array>;
+  return { readable, writable };
 }
 
 function detectRuntime(): CompressionCapabilities['runtime'] {
@@ -375,20 +377,24 @@ function detectRuntime(): CompressionCapabilities['runtime'] {
   return 'unknown';
 }
 
-type ProbeResult = { compress: boolean; decompress: boolean; backend: 'web' | 'none' };
+type ProbeResult = {
+  canCompress: boolean;
+  canDecompress: boolean;
+  backend: 'web' | 'none';
+};
 type WebProbeResults = Record<CompressionAlgorithm, ProbeResult> & { note?: string };
 
 function probeWebCompression(): WebProbeResults {
   const hasCompressionStream = typeof CompressionStream !== 'undefined';
   const hasDecompressionStream = typeof DecompressionStream !== 'undefined';
   const results: WebProbeResults = {
-    gzip: { compress: false, decompress: false, backend: 'none' },
-    deflate: { compress: false, decompress: false, backend: 'none' },
-    'deflate-raw': { compress: false, decompress: false, backend: 'none' },
-    brotli: { compress: false, decompress: false, backend: 'none' },
-    zstd: { compress: false, decompress: false, backend: 'none' },
-    bzip2: { compress: false, decompress: false, backend: 'none' },
-    xz: { compress: false, decompress: false, backend: 'none' }
+    gzip: { canCompress: false, canDecompress: false, backend: 'none' },
+    deflate: { canCompress: false, canDecompress: false, backend: 'none' },
+    'deflate-raw': { canCompress: false, canDecompress: false, backend: 'none' },
+    brotli: { canCompress: false, canDecompress: false, backend: 'none' },
+    zstd: { canCompress: false, canDecompress: false, backend: 'none' },
+    bzip2: { canCompress: false, canDecompress: false, backend: 'none' },
+    xz: { canCompress: false, canDecompress: false, backend: 'none' }
   };
   const notes: string[] = [];
   if (!hasCompressionStream) {
@@ -399,12 +405,16 @@ function probeWebCompression(): WebProbeResults {
   }
   const algorithms: CompressionAlgorithm[] = ['gzip', 'deflate', 'deflate-raw', 'brotli', 'zstd'];
   for (const algorithm of algorithms) {
-    const compress = hasCompressionStream ? probeWebConstructorAcceptance('compress', algorithm) : false;
-    const decompress = hasDecompressionStream ? probeWebConstructorAcceptance('decompress', algorithm) : false;
+    const canCompress = hasCompressionStream
+      ? supportsWebCompressionStream(algorithm, 'compress')
+      : false;
+    const canDecompress = hasDecompressionStream
+      ? supportsWebCompressionStream(algorithm, 'decompress')
+      : false;
     results[algorithm] = {
-      compress,
-      decompress,
-      backend: compress || decompress ? 'web' : 'none'
+      canCompress,
+      canDecompress,
+      backend: canCompress || canDecompress ? 'web' : 'none'
     };
   }
   if (notes.length > 0) {
@@ -413,46 +423,25 @@ function probeWebCompression(): WebProbeResults {
   return results;
 }
 
-function probeWebConstructorAcceptance(mode: 'compress' | 'decompress', algorithm: CompressionAlgorithm): boolean {
-  try {
-    if (mode === 'compress') {
-      void new CompressionStream(algorithm as unknown as CompressionFormat);
-    } else {
-      void new DecompressionStream(algorithm as unknown as CompressionFormat);
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function probeNodeCompression(algorithm: CompressionAlgorithm): { compress: boolean; decompress: boolean } | null {
-  const binding = getNodeZlibBinding();
-  if (!binding) return null;
+function probeNodeCompression(
+  algorithm: CompressionAlgorithm
+): { canCompress: boolean; canDecompress: boolean } | null {
+  if (typeof process === 'undefined' || !process.versions?.node) return null;
+  const zlib = process.getBuiltinModule('node:zlib');
   if (algorithm === 'gzip' || algorithm === 'deflate' || algorithm === 'deflate-raw') {
-    const ok = 'Zlib' in binding;
-    return { compress: ok, decompress: ok };
+    return { canCompress: true, canDecompress: true };
   }
   if (algorithm === 'brotli') {
-    const ok = 'BrotliEncoder' in binding && 'BrotliDecoder' in binding;
-    return { compress: ok, decompress: ok };
+    const isSupported =
+      typeof zlib.createBrotliCompress === 'function' &&
+      typeof zlib.createBrotliDecompress === 'function';
+    return { canCompress: isSupported, canDecompress: isSupported };
   }
   if (algorithm === 'zstd') {
-    const ok = 'ZstdCompress' in binding && 'ZstdDecompress' in binding;
-    return { compress: ok, decompress: ok };
-  }
-  return null;
-}
-
-function getNodeZlibBinding(): Record<string, unknown> | null {
-  if (typeof process === 'undefined' || !process.versions?.node) return null;
-  const bindingFn = (process as unknown as { binding?: (name: string) => unknown }).binding;
-  if (!bindingFn) return null;
-  try {
-    const binding = bindingFn.call(process, 'zlib');
-    if (binding && typeof binding === 'object') return binding as Record<string, unknown>;
-  } catch {
-    return null;
+    const isSupported =
+      typeof zlib.createZstdCompress === 'function' &&
+      typeof zlib.createZstdDecompress === 'function';
+    return { canCompress: isSupported, canDecompress: isSupported };
   }
   return null;
 }

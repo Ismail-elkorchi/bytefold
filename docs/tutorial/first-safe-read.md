@@ -15,11 +15,11 @@ import { readFile } from "node:fs/promises";
 import { openArchive } from "@ismail-elkorchi/bytefold";
 
 const bytes = await readFile("./archive.zip");
-const reader = await openArchive(bytes, { profile: "agent" });
-const report = await reader.audit({ profile: "agent" });
-if (!report.ok) throw new Error("audit failed");
+const reader = await openArchive(bytes, { safetyProfile: "untrusted" });
+const report = await reader.audit();
+if (!report.isSafe) throw new Error("audit failed");
 
-await reader.assertSafe({ profile: "agent" });
+await reader.assertSafe();
 for await (const entry of reader.entries()) {
   if (entry.isDirectory || entry.isSymlink) continue;
   const payload = new Uint8Array(await new Response(await entry.open()).arrayBuffer());
@@ -28,7 +28,7 @@ for await (const entry of reader.entries()) {
 ```
 
 ## What you should see
-- Audit succeeds (`report.ok === true`) for safe archives.
+- Audit succeeds (`report.isSafe === true`) for safe archives.
 - File entries stream with stable `entry.name` and byte lengths.
 
 ## Safety notes

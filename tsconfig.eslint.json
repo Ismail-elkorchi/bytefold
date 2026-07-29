@@ -3,6 +3,7 @@
   "compilerOptions": {
     "declaration": false,
     "declarationMap": false,
+    "isolatedDeclarations": false,
     "noEmit": true,
     "types": ["node"]
   },

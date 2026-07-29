@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { ArchiveError, ZipError, openArchive } from '@ismail-elkorchi/bytefold';
-import { validateSchema, type JsonSchema } from './schema-validator.js';
 
 type IssueSummary = { code: string; severity: string; entryName?: string };
 
@@ -63,19 +62,13 @@ test('ambiguous fixtures: audit + normalize determinism', async () => {
   const expectedIssues = (JSON.parse(
     await readFile(new URL('./expected-issues.json', FIXTURE_ROOT), 'utf8')
   ) as unknown) as Record<string, IssueSummary[]>;
-  const auditSchema = (JSON.parse(
-    await readFile(new URL('../schemas/audit-report.schema.json', import.meta.url), 'utf8')
-  ) as unknown) as JsonSchema;
-  const errorSchema = (JSON.parse(
-    await readFile(new URL('../schemas/error.schema.json', import.meta.url), 'utf8')
-  ) as unknown) as JsonSchema;
-
   for (const fixtureName of Object.keys(expectedIssues)) {
     const bytes = await readFixture(fixtureName);
-    const reader = await openArchive(bytes, { filename: fixtureName });
-    const audit = await reader.audit({ profile: 'agent' });
-    const auditResult = validateSchema(auditSchema, JSON.parse(JSON.stringify(audit)));
-    assert.ok(auditResult.ok, auditResult.errors.join('\n'));
+    const reader = await openArchive(bytes, {
+      filename: fixtureName,
+      safetyProfile: 'untrusted'
+    });
+    const audit = await reader.audit();
 
     const actualIssues = sortIssues(summarizeIssues(audit.issues));
     const expected = sortIssues(expectedIssues[fixtureName] ?? []);
@@ -107,8 +100,6 @@ test('ambiguous fixtures: audit + normalize determinism', async () => {
       const err = error as ArchiveError | ZipError;
       assert.equal(err.code, expectation.errorCode);
       const json = err.toJSON();
-      const result = validateSchema(errorSchema, json);
-      assert.ok(result.ok, result.errors.join('\n'));
       assert.equal(json.entryName, expectation.entryName);
     }
   }

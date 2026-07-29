@@ -5,22 +5,13 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT_DIR = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const PACKAGE_JSON_PATH = path.join(ROOT_DIR, 'package.json');
-const PACKED_SCHEMA_FILES = Object.freeze([
-  'schemas/audit-report.schema.json',
-  'schemas/capabilities-report.schema.json',
-  'schemas/detection-report.schema.json',
-  'schemas/error.schema.json',
-  'schemas/normalize-report.schema.json'
-]);
-
 export const PACK_POLICY = Object.freeze({
   allowExact: Object.freeze([
     'LICENSE',
     'README.md',
     'SPEC.md',
     'package.json',
-    'jsr.json',
-    ...PACKED_SCHEMA_FILES
+    'jsr.json'
   ]),
   allowPrefixes: Object.freeze(['dist/']),
   denyPrefixes: Object.freeze([
@@ -35,7 +26,7 @@ export const PACK_POLICY = Object.freeze({
     'tools/'
   ]),
   denySubstrings: Object.freeze(['/fixtures/', '/thirdparty/', '/corpus/', '/mutation/']),
-  requiredExact: Object.freeze(['LICENSE', 'README.md', 'SPEC.md', 'package.json', ...PACKED_SCHEMA_FILES]),
+  requiredExact: Object.freeze(['LICENSE', 'README.md', 'SPEC.md', 'package.json']),
   requiredPrefixes: Object.freeze(['dist/'])
 });
 

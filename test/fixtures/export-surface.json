@@ -1,7 +1,6 @@
 {
   "@ismail-elkorchi/bytefold": {
     "ArchiveError": "function",
-    "BYTEFOLD_REPORT_SCHEMA_VERSION": "string",
     "CompressionError": "function",
     "TarReader": "function",
     "TarWriter": "function",

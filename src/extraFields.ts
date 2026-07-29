@@ -142,16 +142,16 @@ export function buildExtendedTimestampExtra(values: ExtendedTimestampValues, isC
   if (hasCtime) flags |= 0x04;
   out[offset] = flags;
   offset += 1;
-  if (hasMtime) {
-    writeUint32LE(out, offset, Math.floor(values.mtime!.getTime() / 1000));
+  if (values.mtime instanceof Date) {
+    writeUint32LE(out, offset, Math.floor(values.mtime.getTime() / 1000));
     offset += 4;
   }
-  if (hasAtime) {
-    writeUint32LE(out, offset, Math.floor(values.atime!.getTime() / 1000));
+  if (!isCentral && values.atime instanceof Date) {
+    writeUint32LE(out, offset, Math.floor(values.atime.getTime() / 1000));
     offset += 4;
   }
-  if (hasCtime) {
-    writeUint32LE(out, offset, Math.floor(values.ctime!.getTime() / 1000));
+  if (!isCentral && values.ctime instanceof Date) {
+    writeUint32LE(out, offset, Math.floor(values.ctime.getTime() / 1000));
     offset += 4;
   }
   return out;

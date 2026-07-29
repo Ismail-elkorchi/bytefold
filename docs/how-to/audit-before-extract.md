@@ -19,21 +19,21 @@ Equivalent API pattern:
 ```ts
 import { openArchive } from "@ismail-elkorchi/bytefold";
 
-const reader = await openArchive(bytes, { profile: "agent" });
-const report = await reader.audit({ profile: "agent" });
-if (!report.ok) throw new Error("Audit failed");
-await reader.assertSafe({ profile: "agent" });
+const reader = await openArchive(bytes, { safetyProfile: "untrusted" });
+const report = await reader.audit();
+if (!report.isSafe) throw new Error("Audit failed");
+await reader.assertSafe();
 ```
 
 ## Expected output or shape
-- Example output reports `"auditOk": true`.
+- Example output reports `"isSafe": true`.
 - Entry metadata/content is processed only after safety checks pass.
 
 ## Common failure modes
 - `entries()` or extraction starts before `audit()` and `assertSafe()`.
-- The reader uses `profile: "compat"` for hostile input where `strict` or
-  `agent` should be the baseline.
-- Callers check only `report.ok` and ignore the issue details needed for policy
+- The reader uses `safetyProfile: "compatible"` for hostile input where
+  `safetyProfile: "untrusted"` should be the baseline.
+- Callers check only `report.isSafe` and ignore the issue details needed for policy
   decisions.
 
 ## Related reference

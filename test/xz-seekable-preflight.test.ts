@@ -4,10 +4,8 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { openArchive, ArchiveError } from '@ismail-elkorchi/bytefold/node';
 import { CompressionError } from '@ismail-elkorchi/bytefold/compress';
-import { validateSchema, type JsonSchema } from './schema-validator.js';
 
 const FIXTURE_ROOT = new URL('../test/fixtures/', import.meta.url);
-const ERROR_SCHEMA = new URL('../schemas/error.schema.json', import.meta.url);
 
 type NodeOpenOptions = NonNullable<Parameters<typeof openArchive>[1]>;
 
@@ -110,16 +108,11 @@ function serverUrl(server: http.Server, suffix: string): string {
   return `http://127.0.0.1:${address.port}/${suffix}`;
 }
 
-async function loadSchema(): Promise<JsonSchema> {
-  return (JSON.parse(await readFile(ERROR_SCHEMA, 'utf8')) as unknown) as JsonSchema;
-}
-
 test('xz seekable preflight fails fast for index byte limit', async (t) => {
   const bytes = new Uint8Array(await readFile(new URL('concat-two.xz', FIXTURE_ROOT)));
   const { server, stats } = await startRangeServer(bytes, true);
   t.after(() => server.close());
 
-  const errorSchema = await loadSchema();
   await assert.rejects(
     () =>
       openArchive(
@@ -129,9 +122,7 @@ test('xz seekable preflight fails fast for index byte limit', async (t) => {
     (err: unknown) => {
       if (!(err instanceof CompressionError)) return false;
       assert.equal(err.code, 'COMPRESSION_RESOURCE_LIMIT');
-      const json = err.toJSON();
-      const result = validateSchema(errorSchema, json);
-      assert.ok(result.ok, result.errors.join('\n'));
+      assert.doesNotThrow(() => JSON.stringify(err.toJSON()));
       return true;
     }
   );
@@ -145,7 +136,6 @@ test('xz seekable preflight fails fast for index record limit', async (t) => {
   const { server, stats } = await startRangeServer(bytes, true);
   t.after(() => server.close());
 
-  const errorSchema = await loadSchema();
   await assert.rejects(
     () =>
       openArchive(
@@ -155,9 +145,7 @@ test('xz seekable preflight fails fast for index record limit', async (t) => {
     (err: unknown) => {
       if (!(err instanceof CompressionError)) return false;
       assert.equal(err.code, 'COMPRESSION_RESOURCE_LIMIT');
-      const json = err.toJSON();
-      const result = validateSchema(errorSchema, json);
-      assert.ok(result.ok, result.errors.join('\n'));
+      assert.doesNotThrow(() => JSON.stringify(err.toJSON()));
       return true;
     }
   );
@@ -172,7 +160,6 @@ test('xz seekable preflight fails fast for dictionary limit', async (t) => {
   const { server, stats } = await startRangeServer(bytes, true);
   t.after(() => server.close());
 
-  const errorSchema = await loadSchema();
   await assert.rejects(
     () =>
       openArchive(
@@ -183,8 +170,6 @@ test('xz seekable preflight fails fast for dictionary limit', async (t) => {
       if (!(err instanceof CompressionError)) return false;
       assert.equal(err.code, 'COMPRESSION_RESOURCE_LIMIT');
       const json = err.toJSON();
-      const result = validateSchema(errorSchema, json);
-      assert.ok(result.ok, result.errors.join('\n'));
       const context = (json as { context?: Record<string, string> }).context;
       assert.ok(context?.requiredDictionaryBytes);
       assert.ok(context?.limitDictionaryBytes);
@@ -204,7 +189,6 @@ test('xz seekable preflight parses BCJ block headers', async (t) => {
   const { server, stats } = await startRangeServer(bytes, true);
   t.after(() => server.close());
 
-  const errorSchema = await loadSchema();
   await assert.rejects(
     () =>
       openArchive(
@@ -215,8 +199,6 @@ test('xz seekable preflight parses BCJ block headers', async (t) => {
       if (!(err instanceof CompressionError)) return false;
       assert.equal(err.code, 'COMPRESSION_RESOURCE_LIMIT');
       const json = err.toJSON();
-      const result = validateSchema(errorSchema, json);
-      assert.ok(result.ok, result.errors.join('\n'));
       const context = (json as { context?: Record<string, string> }).context;
       assert.ok(context?.requiredDictionaryBytes);
       assert.ok(context?.limitDictionaryBytes);
@@ -233,7 +215,6 @@ test('xz seekable preflight parses mixed filter block headers', async (t) => {
   const { server, stats } = await startRangeServer(bytes, true);
   t.after(() => server.close());
 
-  const errorSchema = await loadSchema();
   await assert.rejects(
     () =>
       openArchive(
@@ -247,8 +228,6 @@ test('xz seekable preflight parses mixed filter block headers', async (t) => {
       if (!(err instanceof CompressionError)) return false;
       assert.equal(err.code, 'COMPRESSION_RESOURCE_LIMIT');
       const json = err.toJSON();
-      const result = validateSchema(errorSchema, json);
-      assert.ok(result.ok, result.errors.join('\n'));
       const context = (json as { context?: Record<string, string> }).context;
       assert.ok(context?.requiredDictionaryBytes);
       assert.ok(context?.limitDictionaryBytes);
@@ -347,7 +326,6 @@ test('xz seekable preflight requires HTTP range support', async (t) => {
   const { server } = await startRangeServer(bytes, false);
   t.after(() => server.close());
 
-  const errorSchema = await loadSchema();
   await assert.rejects(
     () =>
       openArchive(
@@ -357,9 +335,7 @@ test('xz seekable preflight requires HTTP range support', async (t) => {
     (err: unknown) => {
       if (!(err instanceof ArchiveError)) return false;
       assert.equal(err.code, 'ARCHIVE_HTTP_RANGE_UNSUPPORTED');
-      const json = err.toJSON();
-      const result = validateSchema(errorSchema, json);
-      assert.ok(result.ok, result.errors.join('\n'));
+      assert.doesNotThrow(() => JSON.stringify(err.toJSON()));
       return true;
     }
   );

@@ -1,5 +1,5 @@
-import type { ArchiveFormat, ArchiveLimits, ArchiveProfile } from './types.js';
-import { AGENT_RESOURCE_LIMITS, DEFAULT_RESOURCE_LIMITS } from '../limits.js';
+import type { ArchiveFormat, ArchiveLimits, SafetyProfile } from './types.js';
+import { UNTRUSTED_RESOURCE_LIMITS, DEFAULT_RESOURCE_LIMITS } from '../limits.js';
 import type { RandomAccess } from '../reader/RandomAccess.js';
 import { findEocd, type EocdResult } from '../reader/eocd.js';
 
@@ -12,9 +12,9 @@ export type ZipPreflightLimits = {
 
 export function resolveZipPreflightLimits(
   limits?: ArchiveLimits,
-  profile?: ArchiveProfile
+  safetyProfile?: SafetyProfile
 ): ZipPreflightLimits {
-  const defaults = profile === 'agent' ? AGENT_RESOURCE_LIMITS : DEFAULT_RESOURCE_LIMITS;
+  const defaults = safetyProfile === 'untrusted' ? UNTRUSTED_RESOURCE_LIMITS : DEFAULT_RESOURCE_LIMITS;
   const maxCentralDirectoryBytes =
     typeof limits?.maxZipCentralDirectoryBytes === 'number' && Number.isFinite(limits.maxZipCentralDirectoryBytes)
       ? Math.max(0, Math.floor(limits.maxZipCentralDirectoryBytes))

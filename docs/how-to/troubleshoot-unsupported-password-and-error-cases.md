@@ -20,7 +20,7 @@ Equivalent API pattern:
 import { ArchiveError, ZipError, openArchive } from "@ismail-elkorchi/bytefold";
 
 try {
-  await openArchive(new TextEncoder().encode("not-an-archive"), { profile: "strict" });
+  await openArchive(new TextEncoder().encode("not-an-archive"), { safetyProfile: "strict" });
 } catch (error) {
   if (error instanceof ArchiveError || error instanceof ZipError) {
     console.log(JSON.stringify({

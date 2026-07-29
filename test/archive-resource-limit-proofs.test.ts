@@ -29,7 +29,7 @@ test('openArchive: gzip maxTotalUncompressedBytes aliases the high-level output 
   );
 });
 
-test('openArchive: tgz profile agent rejects over-ratio payloads before tar detection', async () => {
+test('openArchive: untrusted safety profile rejects over-ratio tgz payloads before tar detection', async () => {
   const tar = await buildArchiveBytes('tar', [['ratio.bin', new Uint8Array(512 * 1024)]]);
   const tgz = zlib.gzipSync(tar);
 
@@ -37,7 +37,7 @@ test('openArchive: tgz profile agent rejects over-ratio payloads before tar dete
     () =>
       openArchive(tgz, {
         format: 'tgz',
-        profile: 'agent',
+        safetyProfile: 'untrusted',
         limits: { maxEntries: 10_000 }
       }),
     (err: unknown) =>
@@ -48,7 +48,7 @@ test('openArchive: tgz profile agent rejects over-ratio payloads before tar dete
 
   const relaxed = await openArchive(tgz, {
     format: 'tgz',
-    profile: 'agent',
+    safetyProfile: 'untrusted',
     limits: { maxCompressionRatio: 1_000_000 }
   });
   assert.equal(relaxed.format, 'tgz');

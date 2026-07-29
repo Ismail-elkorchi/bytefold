@@ -8,6 +8,7 @@ export { ZipError } from '../../errors.js';
 export type { ZipErrorCode } from '../../errors.js';
 /** ZIP audit/normalize/extract/options/report/domain types. */
 export type {
+  BuiltInCompressionMethod,
   CompressionMethod,
   ZipAuditOptions,
   ZipAuditReport,
@@ -19,9 +20,10 @@ export type {
   ZipEntry,
   ZipExtractOptions,
   ZipIssue,
+  ZipIssueCode,
   ZipIssueSeverity,
   ZipLimits,
-  ZipProfile,
+  SafetyProfile,
   ZipProgressEvent,
   ZipProgressOptions,
   ZipReaderIterOptions,
@@ -30,6 +32,7 @@ export type {
   ZipWarning,
   ZipWriterAddOptions,
   ZipWriterCloseOptions,
+  ZipWarningCode,
   ZipWriterOptions
 } from '../../types.js';
 

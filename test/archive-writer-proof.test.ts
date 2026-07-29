@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ArchiveError, createArchiveWriter, openArchive } from '@ismail-elkorchi/bytefold';
 import { getCompressionCapabilities } from '@ismail-elkorchi/bytefold/compress';
-import { validateSchema, type JsonSchema } from './schema-validator.js';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -25,8 +24,8 @@ test('createArchiveWriter supports tgz', async () => {
     assert.deepEqual(Object.keys(entries).sort(), ['bin.dat', 'hello.txt']);
     assert.equal(decoder.decode(entries['hello.txt']!), 'hello tgz');
     assert.deepEqual(Array.from(entries['bin.dat']!), [0, 1, 2, 3, 4]);
-    const report = await reader.audit({ profile: 'agent' });
-    assert.equal(report.ok, true);
+    const report = await reader.audit();
+    assert.equal(report.isSafe, true);
   });
 });
 
@@ -82,7 +81,7 @@ test('createArchiveWriter supports gz single-file', async () => {
 
 test('createArchiveWriter supports br single-file and requires hint', async () => {
   const caps = getCompressionCapabilities();
-  if (!caps.algorithms.brotli.compress || !caps.algorithms.brotli.decompress) {
+  if (!caps.algorithms.brotli.canCompress || !caps.algorithms.brotli.canDecompress) {
     assert.fail('brotli support is required by the support matrix; update runtime policy or SPEC.md if unavailable');
   }
   const bytes = await writeArchive('br', [{ name: 'ignored.txt', data: encoder.encode('hello br') }]);
@@ -103,7 +102,7 @@ test('createArchiveWriter supports br single-file and requires hint', async () =
 
 test('createArchiveWriter supports zst single-file', async () => {
   const caps = getCompressionCapabilities();
-  if (!caps.algorithms.zstd.compress || !caps.algorithms.zstd.decompress) {
+  if (!caps.algorithms.zstd.canCompress || !caps.algorithms.zstd.canDecompress) {
     assert.fail('zstd support is required by the support matrix; update runtime policy or SPEC.md if unavailable');
   }
   const bytes = await writeArchive('zst', [{ name: 'ignored.txt', data: encoder.encode('hello zst') }]);
@@ -115,10 +114,6 @@ test('createArchiveWriter supports zst single-file', async () => {
 });
 
 test('unsupported writer formats throw typed errors', async () => {
-  const schema = (JSON.parse(
-    await readFile(new URL('../schemas/error.schema.json', import.meta.url), 'utf8')
-  ) as unknown) as JsonSchema;
-
   const formats: Array<'bz2' | 'tar.bz2' | 'xz' | 'tar.xz'> = ['bz2', 'tar.bz2', 'xz', 'tar.xz'];
   for (const format of formats) {
     let error: unknown;
@@ -130,9 +125,7 @@ test('unsupported writer formats throw typed errors', async () => {
     assert.ok(error instanceof ArchiveError, `expected ArchiveError for ${format}`);
     assert.equal(error.code, 'ARCHIVE_UNSUPPORTED_FORMAT');
     const json = error.toJSON();
-    const result = validateSchema(schema, json);
-    assert.equal(result.ok, true);
-    assert.ok(json.hint);
+    assert.ok(json.message);
     assert.ok(json.context);
   }
 });

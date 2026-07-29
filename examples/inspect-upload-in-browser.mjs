@@ -5,7 +5,7 @@
  * Run:
  * - `node examples/inspect-upload-in-browser.mjs`
  * Expected output:
- * - JSON object with `{ ok: true, format: "zip", entries }`.
+ * - JSON object with `{ isSuccessful: true, format: "zip", entries }`.
  * Safety notes:
  * - Uses in-memory `Blob` input; no network access.
  */
@@ -18,7 +18,7 @@ export async function run() {
   ]);
 
   const uploadedFile = new Blob([bytes], { type: "application/zip" });
-  const reader = await openArchive(uploadedFile, { profile: "agent" });
+  const reader = await openArchive(uploadedFile, { safetyProfile: "untrusted" });
   const entries = [];
   for await (const entry of reader.entries()) {
     entries.push({
@@ -28,7 +28,7 @@ export async function run() {
   }
 
   const payload = {
-    ok: true,
+    isSuccessful: true,
     format: reader.format,
     entries,
   };

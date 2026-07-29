@@ -2,7 +2,6 @@ import { lstat, mkdir, realpath, symlink, mkdtemp, rm } from 'node:fs/promises';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
-import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -20,7 +19,7 @@ import type {
   ZipNormalizeConflict,
   ZipNormalizeOptions,
   ZipNormalizeReport,
-  ZipProfile,
+  SafetyProfile,
   ZipProgressOptions,
   ZipReaderIterOptions,
   ZipReaderOpenOptions,
@@ -44,13 +43,14 @@ import { writeCentralDirectory } from '../../writer/centralDirectoryWriter.js';
 import { finalizeArchive } from '../../writer/finalize.js';
 import { writeRawEntry, type EntryWriteResult } from './entryWriter.js';
 import { getCompressionCodec, hasCompressionCodec } from '../../compression/registry.js';
-import { AGENT_RESOURCE_LIMITS, DEFAULT_RESOURCE_LIMITS } from '../../limits.js';
+import { UNTRUSTED_RESOURCE_LIMITS, DEFAULT_RESOURCE_LIMITS } from '../../limits.js';
+import type { JsonObject } from '../../json.js';
 
 const DEFAULT_LIMITS: Required<ZipLimits> = DEFAULT_RESOURCE_LIMITS;
-const AGENT_LIMITS: Required<ZipLimits> = AGENT_RESOURCE_LIMITS;
+const UNTRUSTED_LIMITS: Required<ZipLimits> = UNTRUSTED_RESOURCE_LIMITS;
 
 export class ZipReader {
-  private readonly profile: ZipProfile;
+  private readonly safetyProfile: SafetyProfile;
   private readonly strict: boolean;
   private readonly limits: Required<ZipLimits>;
   private readonly warningsList: ZipWarning[] = [];
@@ -65,7 +65,7 @@ export class ZipReader {
     options?: ZipReaderOptions
   ) {
     const resolved = resolveReaderProfile(options);
-    this.profile = resolved.profile;
+    this.safetyProfile = resolved.safetyProfile;
     this.strict = resolved.strict;
     this.limits = resolved.limits;
     this.password = options?.password;
@@ -230,11 +230,10 @@ export class ZipReader {
   }
 
   async open(entry: ZipEntry, options?: ZipReaderOpenOptions): Promise<ReadableStream<Uint8Array>> {
-    const strict = options?.isStrict ?? this.strict;
     const signal = this.resolveSignal(options?.signal);
     const totals = { totalUncompressed: 0n };
     const params: { strict: boolean; onWarning: (warning: ZipWarning) => void; password?: string } = {
-      strict,
+      strict: this.strict,
       onWarning: (warning) => this.warningsList.push(warning)
     };
     const password = options?.password ?? this.password;
@@ -274,7 +273,7 @@ export class ZipReader {
 
   async extractAll(destDir: string | URL, options?: ZipExtractOptions): Promise<void> {
     const baseDir = typeof destDir === 'string' ? destDir : fileURLToPath(destDir);
-    const strict = options?.isStrict ?? this.strict;
+    const strict = this.strict;
     const password = options?.password ?? this.password;
     const shouldAllowSymlinks = options?.shouldAllowSymlinks ?? false;
     const limits = normalizeLimits(options?.limits ?? this.limits, this.limits);
@@ -389,7 +388,7 @@ export class ZipReader {
         limits,
         totals
       });
-      const nodeReadable = Readable.fromWeb(stream as unknown as NodeReadableStream);
+      const nodeReadable = Readable.from(stream);
       try {
         await pipeline(nodeReadable, createWriteStream(targetPath, { flags: 'wx' }));
       } catch (err) {
@@ -407,11 +406,11 @@ export class ZipReader {
     throwIfAborted(signal);
     const issues: ZipIssue[] = [];
     const summary: ZipAuditReport['summary'] = {
-      entries: 0,
-      encryptedEntries: 0,
-      unsupportedEntries: 0,
-      warnings: 0,
-      errors: 0
+      entryCount: 0,
+      encryptedEntryCount: 0,
+      unsupportedEntryCount: 0,
+      warningCount: 0,
+      errorCount: 0,
     };
     const unsupportedEntries = new Set<string>();
     const ranges: Array<{ start: bigint; end: bigint; entryName: string }> = [];
@@ -423,8 +422,8 @@ export class ZipReader {
 
     const addIssue = (issue: ZipIssue) => {
       issues.push(issue);
-      if (issue.severity === 'warning') summary.warnings += 1;
-      if (issue.severity === 'error') summary.errors += 1;
+      if (issue.severity === 'warning') summary.warningCount += 1;
+      if (issue.severity === 'error') summary.errorCount += 1;
     };
 
     const addParseWarning = (warning: ZipWarning) => {
@@ -442,7 +441,7 @@ export class ZipReader {
       size = await this.reader.size(signal);
     } catch (err) {
       addIssue(issueFromError(err));
-      return finalizeAuditReport(issues, summary);
+      return finalizeAuditReport(issues, summary, settings.safetyProfile);
     }
 
     let eocd: EocdResult;
@@ -456,7 +455,7 @@ export class ZipReader {
       });
     } catch (err) {
       addIssue(issueFromError(err));
-      return finalizeAuditReport(issues, summary);
+      return finalizeAuditReport(issues, summary, settings.safetyProfile);
     }
 
     for (const warning of eocd.warnings) {
@@ -469,7 +468,7 @@ export class ZipReader {
       const severity: ZipIssueSeverity = settings.rejectTrailingBytes ? 'error' : 'warning';
       const trailingBytesNumber = toSafeNumber(trailingBytes);
       if (trailingBytesNumber !== undefined) {
-        summary.trailingBytes = trailingBytesNumber;
+        summary.trailingByteCount = trailingBytesNumber;
       }
       addIssue({
         code: 'ZIP_TRAILING_BYTES',
@@ -509,8 +508,8 @@ export class ZipReader {
         }
       )) {
         throwIfAborted(signal);
-        summary.entries += 1;
-        if (entry.encrypted) summary.encryptedEntries += 1;
+        summary.entryCount += 1;
+        if (entry.encrypted) summary.encryptedEntryCount += 1;
 
         const normalizedName = normalizePathForCollision(entry.name, entry.isDirectory);
         if (normalizedName) {
@@ -736,17 +735,14 @@ export class ZipReader {
       }
     }
 
-    summary.unsupportedEntries = unsupportedEntries.size;
-    return finalizeAuditReport(issues, summary);
+    summary.unsupportedEntryCount = unsupportedEntries.size;
+    return finalizeAuditReport(issues, summary, settings.safetyProfile);
   }
 
   async assertSafe(options?: ZipAuditOptions): Promise<void> {
     const report = await this.audit(options);
-    const profile = options?.profile ?? this.profile;
-    const treatWarningsAsErrors = profile === 'agent';
-    const ok = report.ok && (!treatWarningsAsErrors || report.summary.warnings === 0);
-    if (ok) return;
-    const message = treatWarningsAsErrors
+    if (report.isSafe) return;
+    const message = this.safetyProfile === 'untrusted'
       ? 'ZIP audit reported warnings or errors'
       : 'ZIP audit reported errors';
     throw new ZipError('ZIP_AUDIT_FAILED', message, { cause: report });
@@ -806,25 +802,19 @@ export class ZipReader {
   }
 
   private resolveAuditSettings(options?: ZipAuditOptions): {
-    profile: ZipProfile;
+    safetyProfile: SafetyProfile;
     strict: boolean;
     limits: Required<ZipLimits>;
     rejectTrailingBytes: boolean;
     symlinkSeverity: ZipIssueSeverity;
   } {
-    const profile = options?.profile ?? this.profile;
-    const defaults =
-      profile === this.profile
-        ? { strict: this.strict, limits: this.limits }
-        : resolveProfileDefaults(profile);
-    const strict = options?.isStrict ?? defaults.strict;
-    const limits = normalizeLimits(options?.limits, defaults.limits);
+    const limits = normalizeLimits(options?.limits, this.limits);
     return {
-      profile,
-      strict,
+      safetyProfile: this.safetyProfile,
+      strict: this.strict,
       limits,
-      rejectTrailingBytes: profile === 'agent',
-      symlinkSeverity: profile === 'agent' ? 'error' : 'warning'
+      rejectTrailingBytes: this.safetyProfile === 'untrusted',
+      symlinkSeverity: this.safetyProfile === 'untrusted' ? 'error' : 'warning'
     };
   }
 
@@ -850,22 +840,22 @@ export class ZipReader {
 
     const issues: ZipIssue[] = [];
     const summary: ZipNormalizeReport['summary'] = {
-      entries: 0,
-      encryptedEntries: 0,
-      unsupportedEntries: 0,
-      warnings: 0,
-      errors: 0,
-      outputEntries: 0,
-      droppedEntries: 0,
-      renamedEntries: 0,
-      recompressedEntries: 0,
-      preservedEntries: 0
+      entryCount: 0,
+      encryptedEntryCount: 0,
+      unsupportedEntryCount: 0,
+      warningCount: 0,
+      errorCount: 0,
+      outputEntryCount: 0,
+      droppedEntryCount: 0,
+      renamedEntryCount: 0,
+      recompressedEntryCount: 0,
+      preservedEntryCount: 0
     };
 
     const addIssue = (issue: ZipIssue) => {
       issues.push(issue);
-      if (issue.severity === 'warning') summary.warnings += 1;
-      if (issue.severity === 'error') summary.errors += 1;
+      if (issue.severity === 'warning') summary.warningCount += 1;
+      if (issue.severity === 'error') summary.errorCount += 1;
     };
 
     const normalizedEntries = await this.collectNormalizedEntries({
@@ -892,7 +882,7 @@ export class ZipReader {
         throwIfAborted(signal);
         if (item.dropped) continue;
         const entry = item.entry;
-        if (entry.encrypted) summary.encryptedEntries += 1;
+        if (entry.encrypted) summary.encryptedEntryCount += 1;
 
         const name = item.normalizedName;
         const mtime = deterministic ? fixedMtime : entry.mtime;
@@ -907,9 +897,9 @@ export class ZipReader {
             message: 'AES extra field missing; cannot normalize entry',
             entryName: entry.name
           });
-          summary.unsupportedEntries += 1;
+          summary.unsupportedEntryCount += 1;
           if (onUnsupported === 'drop') {
-            summary.droppedEntries += 1;
+            summary.droppedEntryCount += 1;
             continue;
           }
           throw new ZipError('ZIP_UNSUPPORTED_ENCRYPTION', 'Missing AES extra field', {
@@ -919,7 +909,7 @@ export class ZipReader {
 
         if (entry.isSymlink) {
           if (onSymlink === 'drop') {
-            summary.droppedEntries += 1;
+            summary.droppedEntryCount += 1;
             addIssue({
               code: 'ZIP_SYMLINK_PRESENT',
               severity: 'warning',
@@ -951,9 +941,9 @@ export class ZipReader {
               entryName: entry.name,
               details: { method: methodToCheck }
             });
-            summary.unsupportedEntries += 1;
+            summary.unsupportedEntryCount += 1;
             if (onUnsupported === 'drop') {
-              summary.droppedEntries += 1;
+              summary.droppedEntryCount += 1;
               continue;
             }
             throw new ZipError('ZIP_UNSUPPORTED_METHOD', `Unsupported compression method ${methodToCheck}`, {
@@ -972,9 +962,9 @@ export class ZipReader {
               entryName: entry.name,
               details: { method }
             });
-            summary.unsupportedEntries += 1;
+            summary.unsupportedEntryCount += 1;
             if (onUnsupported === 'drop') {
-              summary.droppedEntries += 1;
+              summary.droppedEntryCount += 1;
               continue;
             }
             throw new ZipError('ZIP_UNSUPPORTED_METHOD', `Unsupported compression method ${method}`, {
@@ -991,7 +981,7 @@ export class ZipReader {
               entryName: entry.name
             });
             if (onUnsupported === 'drop') {
-              summary.droppedEntries += 1;
+              summary.droppedEntryCount += 1;
               continue;
             }
             throw new ZipError('ZIP_PASSWORD_REQUIRED', 'Password required for encrypted entry', {
@@ -1052,9 +1042,9 @@ export class ZipReader {
             ...(options ? { progress: progressParams(options) } : {})
           });
           results.push(result);
-          summary.outputEntries += 1;
+          summary.outputEntryCount += 1;
           outputIndex += 1;
-          summary.recompressedEntries += entry.isDirectory ? 0 : 1;
+          summary.recompressedEntryCount += entry.isDirectory ? 0 : 1;
           await rm(tempPath, { force: true }).catch(() => {});
           continue;
         }
@@ -1062,7 +1052,7 @@ export class ZipReader {
         // lossless mode
         const methodToCheck = entry.method === 99 ? aesExtra?.actualMethod : entry.method;
         if (methodToCheck !== undefined && !hasCompressionCodec(methodToCheck)) {
-          summary.unsupportedEntries += 1;
+          summary.unsupportedEntryCount += 1;
           addIssue({
             code: 'ZIP_UNSUPPORTED_METHOD',
             severity: 'warning',
@@ -1103,9 +1093,9 @@ export class ZipReader {
           ...(options ? { progress: progressParams(options) } : {})
         });
         results.push(result);
-        summary.outputEntries += 1;
+        summary.outputEntryCount += 1;
         outputIndex += 1;
-        summary.preservedEntries += 1;
+        summary.preservedEntryCount += 1;
       }
 
       const cdInfo = await writeCentralDirectory(sink, results, signal);
@@ -1138,7 +1128,7 @@ export class ZipReader {
       }
     }
 
-    summary.entries = normalizedEntries.length;
+    summary.entryCount = normalizedEntries.length;
     const report = finalizeNormalizeReport(issues, summary);
     return report;
   }
@@ -1161,7 +1151,7 @@ export class ZipReader {
 
     const iterOptions = params.signal ? { signal: params.signal } : undefined;
     for await (const entry of this.iterEntries(iterOptions)) {
-      params.summary.entries += 1;
+      params.summary.entryCount += 1;
       const normalizedName = normalizeEntryName(entry.name, entry.isDirectory, params.addIssue);
       let targetName = normalizedName;
       let renamed = false;
@@ -1188,7 +1178,7 @@ export class ZipReader {
         }
         if (params.onDuplicate === 'last-wins') {
           entries[existingIndex]!.dropped = true;
-          params.summary.droppedEntries += 1;
+          params.summary.droppedEntryCount += 1;
           params.addIssue({
             code: 'ZIP_DUPLICATE_ENTRY',
             severity: 'warning',
@@ -1245,7 +1235,7 @@ export class ZipReader {
           const previous = nameIndex.get(existingCase.target);
           if (previous !== undefined) {
             entries[previous]!.dropped = true;
-            params.summary.droppedEntries += 1;
+            params.summary.droppedEntryCount += 1;
           }
           params.addIssue({
             code: 'ZIP_CASE_COLLISION',
@@ -1270,7 +1260,7 @@ export class ZipReader {
     });
 
       if (renamed) {
-        params.summary.renamedEntries += 1;
+        params.summary.renamedEntryCount += 1;
         params.addIssue({
           code: 'ZIP_NORMALIZED_NAME',
           severity: 'info',
@@ -1517,45 +1507,23 @@ async function readTrailingBytes(
 }
 
 function finalizeNormalizeReport(issues: ZipIssue[], summary: ZipNormalizeReport['summary']): ZipNormalizeReport {
-  const report = {
-    ok: summary.errors === 0,
+  return {
+    isSuccessful: summary.errorCount === 0,
     summary,
     issues
-  } as ZipNormalizeReport & { toJSON: () => unknown };
-  report.toJSON = () => ({
-    ok: report.ok,
-    summary: report.summary,
-    issues: issues.map(issueToJson)
-  });
-  return report;
+  };
 }
 
 function resolveReaderProfile(options?: ZipReaderOptions): {
-  profile: ZipProfile;
+  safetyProfile: SafetyProfile;
   strict: boolean;
   limits: Required<ZipLimits>;
 } {
-  const profile = options?.profile ?? 'strict';
-  const defaults = profile === 'agent' ? AGENT_LIMITS : DEFAULT_LIMITS;
-  const strictDefault = profile === 'compat' ? false : true;
-  const strict = options?.isStrict ?? strictDefault;
+  const safetyProfile = options?.safetyProfile ?? 'strict';
+  const defaults = safetyProfile === 'untrusted' ? UNTRUSTED_LIMITS : DEFAULT_LIMITS;
+  const strictDefault = safetyProfile === 'compatible' ? false : true;
   const limits = normalizeLimits(options?.limits, defaults);
-  return { profile, strict, limits };
-}
-
-function resolveProfileDefaults(profile: ZipProfile): { strict: boolean; limits: Required<ZipLimits> } {
-  if (profile === 'compat') {
-    return { strict: false, limits: DEFAULT_LIMITS };
-  }
-  if (profile === 'agent') {
-    return { strict: true, limits: AGENT_LIMITS };
-  }
-  return { strict: true, limits: DEFAULT_LIMITS };
-}
-
-/** @internal */
-export function __getNodeZipDefaultsForProfile(profile: ZipProfile): Required<ZipLimits> {
-  return resolveProfileDefaults(profile).limits;
+  return { safetyProfile, strict: strictDefault, limits };
 }
 
 function normalizeLimits(limits?: ZipLimits, defaults: Required<ZipLimits> = DEFAULT_LIMITS): Required<ZipLimits> {
@@ -1745,22 +1713,22 @@ function entryPathIssues(entryName: string): ZipIssue[] {
   return issues;
 }
 
-function collectHeaderMismatches(entry: ZipEntryRecord, local: LocalHeaderInfo): Record<string, unknown> | undefined {
-  const details: Record<string, unknown> = {};
+function collectHeaderMismatches(entry: ZipEntryRecord, local: LocalHeaderInfo): JsonObject | undefined {
+  const details: Record<string, JsonObject> = {};
   if (entry.flags !== local.flags) {
-    details.flags = { local: local.flags, central: entry.flags };
+    details['flags'] = { local: local.flags, central: entry.flags };
   }
   if (entry.method !== local.method) {
-    details.method = { local: local.method, central: entry.method };
+    details['method'] = { local: local.method, central: entry.method };
   }
   if (local.nameLen !== entry.rawNameBytes.length) {
-    details.nameLength = { local: local.nameLen, central: entry.rawNameBytes.length };
+    details['nameLength'] = { local: local.nameLen, central: entry.rawNameBytes.length };
   }
   if (!bytesEqual(local.nameBytes, entry.rawNameBytes)) {
-    details.nameBytes = { mismatch: true };
+    details['nameBytes'] = { mismatch: true };
   }
   if (local.extraLen !== entry.extraLength) {
-    details.extraLength = { local: local.extraLen, central: entry.extraLength };
+    details['extraLength'] = { local: local.extraLen, central: entry.extraLength };
   }
   return Object.keys(details).length > 0 ? details : undefined;
 }
@@ -1799,7 +1767,7 @@ function issueFromError(err: unknown): ZipIssue {
   };
 }
 
-function errorDetails(err: unknown): Record<string, unknown> | undefined {
+function errorDetails(err: unknown): JsonObject | undefined {
   if (err instanceof ZipError) {
     return { code: err.code, message: err.message };
   }
@@ -1814,49 +1782,23 @@ function toSafeNumber(value: bigint): number | undefined {
   return Number(value);
 }
 
-function finalizeAuditReport(issues: ZipIssue[], summary: ZipAuditReport['summary']): ZipAuditReport {
-  const report = {
-    ok: summary.errors === 0,
+function finalizeAuditReport(
+  issues: ZipIssue[],
+  summary: ZipAuditReport['summary'],
+  safetyProfile: SafetyProfile
+): ZipAuditReport {
+  return {
+    isSafe: summary.errorCount === 0 && (safetyProfile !== 'untrusted' || summary.warningCount === 0),
     summary,
     issues
-  } as ZipAuditReport & { toJSON: () => unknown };
-  report.toJSON = () => ({
-    ok: report.ok,
-    summary: report.summary,
-    issues: issues.map(issueToJson)
-  });
-  return report;
-}
-
-function issueToJson(issue: ZipIssue): Record<string, unknown> {
-  return {
-    code: issue.code,
-    severity: issue.severity,
-    message: issue.message,
-    ...(issue.entryName ? { entryName: issue.entryName } : {}),
-    ...(issue.offset !== undefined ? { offset: issue.offset.toString() } : {}),
-    ...(issue.details ? { details: sanitizeDetails(issue.details) } : {})
   };
-}
-
-function sanitizeDetails(value: unknown): unknown {
-  if (typeof value === 'bigint') return value.toString();
-  if (Array.isArray(value)) return value.map(sanitizeDetails);
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-      out[key] = sanitizeDetails(val);
-    }
-    return out;
-  }
-  return value;
 }
 
 class TempFileRandomAccess implements RandomAccess {
   private readonly inner: FileRandomAccess;
 
   constructor(
-    private readonly filePath: string,
+    filePath: string,
     private readonly tempDir: string
   ) {
     this.inner = FileRandomAccess.fromPath(filePath);

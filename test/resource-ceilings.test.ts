@@ -3,14 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { openArchive } from '@ismail-elkorchi/bytefold';
 import { CompressionError } from '@ismail-elkorchi/bytefold/compress';
-import { validateSchema, type JsonSchema } from './schema-validator.js';
 
 const FIXTURE_ROOT = new URL('../test/fixtures/', import.meta.url);
-const ERROR_SCHEMA = new URL('../schemas/error.schema.json', import.meta.url);
-
-async function loadErrorSchema(): Promise<JsonSchema> {
-  return (JSON.parse(await readFile(ERROR_SCHEMA, 'utf8')) as unknown) as JsonSchema;
-}
 
 async function expectLimitError(
   action: () => Promise<unknown>,
@@ -18,15 +12,12 @@ async function expectLimitError(
   requiredKey: string,
   limitKey: string
 ): Promise<void> {
-  const errorSchema = await loadErrorSchema();
   await assert.rejects(
     action,
     (err: unknown) => {
       if (!(err instanceof CompressionError)) return false;
       assert.equal(err.code, 'COMPRESSION_RESOURCE_LIMIT');
       const json = err.toJSON() as { algorithm?: string; context?: Record<string, string> };
-      const result = validateSchema(errorSchema, json);
-      assert.ok(result.ok, result.errors.join('\n'));
       assert.equal(json.algorithm, algorithm);
       assert.ok(json.context?.[requiredKey]);
       assert.ok(json.context?.[limitKey]);

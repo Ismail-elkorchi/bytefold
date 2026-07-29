@@ -87,11 +87,11 @@ export class TarWriter {
     const linkForHeader = fitName(linkName, paxRecords, 'linkpath');
 
     if (mtime && !Number.isInteger(mtime.getTime() / 1000)) {
-      paxRecords.mtime = (mtime.getTime() / 1000).toString();
+      paxRecords['mtime'] = (mtime.getTime() / 1000).toString();
     }
 
     if (!fitsInOctal(size, 12)) {
-      paxRecords.size = size.toString();
+      paxRecords['size'] = size.toString();
     }
 
     if (Object.keys(paxRecords).length > 0) {

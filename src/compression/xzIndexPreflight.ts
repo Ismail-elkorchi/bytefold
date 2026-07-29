@@ -10,14 +10,14 @@ const INDEX_PREFIX_BYTES = 32;
 const TAIL_SCAN_CHUNK = 32 * 1024;
 
 export type XzIndexPreflightResult = {
-  ok: boolean;
+  isWithinLimits: boolean;
   requiredIndexBytes?: number;
   requiredIndexRecords?: number;
   requiredDictionaryBytes?: number;
-  streamsScanned: number;
-  preflightComplete: boolean;
-  preflightBlockHeaders?: number;
-  preflightBlockLimit?: number;
+  scannedStreamCount: number;
+  isComplete: boolean;
+  requiredBlockHeaderCount?: number;
+  blockHeaderLimit?: number;
 };
 
 export type XzIndexPreflightOptions = {
@@ -35,13 +35,13 @@ export async function preflightXzIndexLimits(
 ): Promise<XzIndexPreflightResult | null> {
   if (size < 12n) return null;
   let end = size;
-  let streamsScanned = 0;
+  let scannedStreamCount = 0;
   let totalIndexBytes = 0;
   let totalIndexRecords = 0n;
   let maxDictionaryBytes = 0;
-  let preflightComplete = true;
-  let preflightBlockHeaders: number | undefined;
-  let preflightBlockLimit: number | undefined;
+  let isComplete = true;
+  let requiredBlockHeaderCount: number | undefined;
+  let blockHeaderLimit: number | undefined;
   const maxBlockHeaders = normalizePreflightHeaderLimit(options.maxPreflightBlockHeaders);
 
   while (end > 0n) {
@@ -64,14 +64,14 @@ export async function preflightXzIndexLimits(
     totalIndexBytes += indexSize;
     if (totalIndexBytes > options.maxIndexBytes) {
       return buildResult({
-        ok: false,
+        isWithinLimits: false,
         requiredIndexBytes: totalIndexBytes,
         requiredIndexRecords: toSafeNumber(totalIndexRecords),
         requiredDictionaryBytes: maxDictionaryBytes,
-        streamsScanned: streamsScanned + 1,
-        preflightComplete,
-        ...(preflightBlockHeaders !== undefined ? { preflightBlockHeaders } : {}),
-        ...(preflightBlockLimit !== undefined ? { preflightBlockLimit } : {})
+        scannedStreamCount: scannedStreamCount + 1,
+        isComplete,
+        ...(requiredBlockHeaderCount !== undefined ? { requiredBlockHeaderCount } : {}),
+        ...(blockHeaderLimit !== undefined ? { blockHeaderLimit } : {})
       });
     }
 
@@ -91,14 +91,14 @@ export async function preflightXzIndexLimits(
     totalIndexRecords += recordCount.value;
     if (totalIndexRecords > BigInt(options.maxIndexRecords)) {
       return buildResult({
-        ok: false,
+        isWithinLimits: false,
         requiredIndexBytes: totalIndexBytes,
         requiredIndexRecords: toSafeNumber(totalIndexRecords),
         requiredDictionaryBytes: maxDictionaryBytes,
-        streamsScanned: streamsScanned + 1,
-        preflightComplete,
-        ...(preflightBlockHeaders !== undefined ? { preflightBlockHeaders } : {}),
-        ...(preflightBlockLimit !== undefined ? { preflightBlockLimit } : {})
+        scannedStreamCount: scannedStreamCount + 1,
+        isComplete,
+        ...(requiredBlockHeaderCount !== undefined ? { requiredBlockHeaderCount } : {}),
+        ...(blockHeaderLimit !== undefined ? { blockHeaderLimit } : {})
       });
     }
 
@@ -118,10 +118,10 @@ export async function preflightXzIndexLimits(
     if (headerCrcCalc.digest() !== headerCrc) return null;
 
     if (recordCountNumber > maxBlockHeaders) {
-      preflightComplete = false;
-      preflightBlockLimit = maxBlockHeaders;
-      if (!preflightBlockHeaders || recordCountNumber > preflightBlockHeaders) {
-        preflightBlockHeaders = recordCountNumber;
+      isComplete = false;
+      blockHeaderLimit = maxBlockHeaders;
+      if (!requiredBlockHeaderCount || recordCountNumber > requiredBlockHeaderCount) {
+        requiredBlockHeaderCount = recordCountNumber;
       }
     }
     const recordsToScan = Math.min(recordCountNumber, maxBlockHeaders);
@@ -142,14 +142,14 @@ export async function preflightXzIndexLimits(
           if (dict > maxDictionaryBytes) maxDictionaryBytes = dict;
           if (BigInt(dict) > options.maxDictionaryBytes) {
             return buildResult({
-              ok: false,
+              isWithinLimits: false,
               requiredIndexBytes: totalIndexBytes,
               requiredIndexRecords: toSafeNumber(totalIndexRecords),
               requiredDictionaryBytes: dict,
-              streamsScanned: streamsScanned + 1,
-              preflightComplete,
-              ...(preflightBlockHeaders !== undefined ? { preflightBlockHeaders } : {}),
-              ...(preflightBlockLimit !== undefined ? { preflightBlockLimit } : {})
+              scannedStreamCount: scannedStreamCount + 1,
+              isComplete,
+              ...(requiredBlockHeaderCount !== undefined ? { requiredBlockHeaderCount } : {}),
+              ...(blockHeaderLimit !== undefined ? { blockHeaderLimit } : {})
             });
           }
         } else {
@@ -159,20 +159,20 @@ export async function preflightXzIndexLimits(
       }
     }
 
-    streamsScanned += 1;
+    scannedStreamCount += 1;
     end = streamStart;
   }
 
-  if (streamsScanned === 0) return null;
+  if (scannedStreamCount === 0) return null;
   return buildResult({
-    ok: true,
+    isWithinLimits: true,
     requiredIndexBytes: totalIndexBytes,
     requiredIndexRecords: toSafeNumber(totalIndexRecords),
     requiredDictionaryBytes: maxDictionaryBytes,
-    streamsScanned,
-    preflightComplete,
-    ...(preflightBlockHeaders !== undefined ? { preflightBlockHeaders } : {}),
-    ...(preflightBlockLimit !== undefined ? { preflightBlockLimit } : {})
+    scannedStreamCount,
+    isComplete,
+    ...(requiredBlockHeaderCount !== undefined ? { requiredBlockHeaderCount } : {}),
+    ...(blockHeaderLimit !== undefined ? { blockHeaderLimit } : {})
   });
 }
 
@@ -365,28 +365,28 @@ function minBigInt(a: bigint, b: bigint): bigint {
 }
 
 function buildResult(params: {
-  ok: boolean;
+  isWithinLimits: boolean;
   requiredIndexBytes: number;
   requiredIndexRecords: number;
   requiredDictionaryBytes: number;
-  streamsScanned: number;
-  preflightComplete: boolean;
-  preflightBlockHeaders?: number;
-  preflightBlockLimit?: number;
+  scannedStreamCount: number;
+  isComplete: boolean;
+  requiredBlockHeaderCount?: number;
+  blockHeaderLimit?: number;
 }): XzIndexPreflightResult {
   const result: XzIndexPreflightResult = {
-    ok: params.ok,
+    isWithinLimits: params.isWithinLimits,
     requiredIndexBytes: params.requiredIndexBytes,
     requiredIndexRecords: params.requiredIndexRecords,
     requiredDictionaryBytes: params.requiredDictionaryBytes,
-    streamsScanned: params.streamsScanned,
-    preflightComplete: params.preflightComplete
+    scannedStreamCount: params.scannedStreamCount,
+    isComplete: params.isComplete
   };
-  if (params.preflightBlockHeaders !== undefined) {
-    result.preflightBlockHeaders = params.preflightBlockHeaders;
+  if (params.requiredBlockHeaderCount !== undefined) {
+    result.requiredBlockHeaderCount = params.requiredBlockHeaderCount;
   }
-  if (params.preflightBlockLimit !== undefined) {
-    result.preflightBlockLimit = params.preflightBlockLimit;
+  if (params.blockHeaderLimit !== undefined) {
+    result.blockHeaderLimit = params.blockHeaderLimit;
   }
   return result;
 }

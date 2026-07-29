@@ -1,9 +1,7 @@
 const BASE_CONTEXT_SHADOW_KEYS = new Set<string>([
-  'schemaVersion',
   'name',
   'code',
   'message',
-  'hint',
   'context'
 ]);
 

@@ -13,11 +13,10 @@ import {
   createDecompressor,
   getCompressionCapabilities
 } from '../dist/compress/index.js';
-type JsonSchema = Record<string, unknown>;
 type IssueSummary = { code: string; severity: string; entryName?: string };
+type ArchiveAuditReport = { isSafe: boolean };
+type ArchiveNormalizeReport = { isSuccessful: boolean };
 type AuditOptions = {
-  profile?: 'compat' | 'strict' | 'agent';
-  isStrict?: boolean;
   limits?: Record<string, unknown>;
   signal?: AbortSignal;
 };
@@ -737,7 +736,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
   await tarWriterMem.add('tgz.txt', encoder.encode('hello tgz'));
   await tarWriterMem.close();
   const tarBytes = concatChunks(tarChunks);
-  const gzipTransform = new CompressionStream('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>;
+  const gzipTransform = createCompressor({ algorithm: 'gzip' });
   const gzStream = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(tarBytes);
@@ -843,13 +842,13 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
     if (normalizedArchive.format !== 'zip') throw new Error('normalized zip invalid');
   }
   const caps = getCompressionCapabilities();
-  if (new Set(caps.notes).size !== caps.notes.length) {
-    throw new Error('compression capabilities notes contain duplicates');
+  if (new Set(caps.limitations).size !== caps.limitations.length) {
+    throw new Error('compression capability limitations contain duplicates');
   }
   const requiredAlgorithms: Array<'gzip' | 'deflate-raw' | 'deflate'> = ['gzip', 'deflate-raw', 'deflate'];
   for (const algorithm of requiredAlgorithms) {
     const support = caps.algorithms[algorithm];
-    if (!support.compress || !support.decompress) {
+    if (!support.canCompress || !support.canDecompress) {
       throw new Error(`Deno runtime missing ${algorithm} support; requires ${versions.deno ?? '>=1.23.0'}`);
     }
   }
@@ -862,7 +861,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
     'bzip2',
     'xz'
   ];
-  const unsupportedCompress = algorithms.find((algorithm) => !caps.algorithms[algorithm].compress);
+  const unsupportedCompress = algorithms.find((algorithm) => !caps.algorithms[algorithm].canCompress);
   if (unsupportedCompress) {
     let error: unknown;
     try {
@@ -874,7 +873,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
       throw new Error(`expected CompressionError for ${unsupportedCompress} compression`);
     }
   }
-  const unsupportedDecompress = algorithms.find((algorithm) => !caps.algorithms[algorithm].decompress);
+  const unsupportedDecompress = algorithms.find((algorithm) => !caps.algorithms[algorithm].canDecompress);
   if (unsupportedDecompress) {
     let error: unknown;
     try {
@@ -888,7 +887,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
   }
   for (const algorithm of algorithms) {
     const support = caps.algorithms[algorithm];
-    if (!support.compress || !support.decompress) continue;
+    if (!support.canCompress || !support.canDecompress) continue;
     const compressor = createCompressor({ algorithm });
     const decompressor = createDecompressor({ algorithm });
     const roundtrip = await collect(
@@ -899,7 +898,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
   }
 
   const abortAlgorithm = algorithms.find(
-    (algorithm) => caps.algorithms[algorithm].compress && caps.algorithms[algorithm].decompress
+    (algorithm) => caps.algorithms[algorithm].canCompress && caps.algorithms[algorithm].canDecompress
   );
   if (abortAlgorithm) {
     const controller = new AbortController();
@@ -929,7 +928,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
     if (!abortedOk) throw new Error('compression abort did not trigger');
   }
 
-  if (caps.algorithms.zstd.compress && caps.algorithms.zstd.decompress) {
+  if (caps.algorithms.zstd.canCompress && caps.algorithms.zstd.canDecompress) {
     const chunks: Uint8Array[] = [];
     const writable = new WritableStream<Uint8Array>({
       write(chunk) {
@@ -944,7 +943,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
     if (tzstReader.format !== 'tar.zst') throw new Error('tar.zst format not detected');
   }
 
-  if (caps.algorithms.brotli.compress && caps.algorithms.brotli.decompress) {
+  if (caps.algorithms.brotli.canCompress && caps.algorithms.brotli.canDecompress) {
     const chunks: Uint8Array[] = [];
     const writable = new WritableStream<Uint8Array>({
       write(chunk) {
@@ -1038,7 +1037,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
         chunkReadable(xzBytes, [4]).pipeThrough(
           createDecompressor({
             algorithm: 'xz',
-            profile: 'agent',
+            safetyProfile: 'untrusted',
             limits: { maxXzBufferedBytes: 1 }
           })
         )
@@ -1053,7 +1052,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
       chunkReadable(xzBytes, [4]).pipeThrough(
         createDecompressor({
           algorithm: 'xz',
-          profile: 'agent',
+          safetyProfile: 'untrusted',
           limits: { maxXzBufferedBytes: 1 },
           maxBufferedInputBytes: 64 * 1024
         })
@@ -1072,7 +1071,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
 
     for (const algorithm of hostileAlgorithms) {
       const support = hostileCaps.algorithms[algorithm];
-      if (!support.compress || !support.decompress) continue;
+      if (!support.canCompress || !support.canDecompress) continue;
       testedAlgorithms += 1;
       const ratioCompressed = await collect(
         readableFromBytes(hostilePayload).pipeThrough(createCompressor({ algorithm }))
@@ -1119,19 +1118,19 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
     try {
       await openArchive(hostileTgzBytes, {
         format: 'tgz',
-        profile: 'agent',
+        safetyProfile: 'untrusted',
         limits: { maxEntries: 10_000 }
       });
     } catch (err) {
       tgzError = err;
     }
     if (!(tgzError instanceof CompressionError) || tgzError.code !== 'COMPRESSION_RESOURCE_LIMIT') {
-      throw new Error('expected tgz profile-agent ratio rejection');
+      throw new Error('expected tgz ratio rejection under the untrusted safety profile');
     }
 
     const relaxedTgz = await openArchive(hostileTgzBytes, {
       format: 'tgz',
-      profile: 'agent',
+      safetyProfile: 'untrusted',
       limits: { maxCompressionRatio: 1_000_000 }
     });
     if (relaxedTgz.format !== 'tgz') {
@@ -1153,26 +1152,26 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
 
     const relaxed = await openArchive(ratioZipBytes, {
       format: 'zip',
-      profile: 'agent',
+      safetyProfile: 'untrusted',
       limits: { maxCompressionRatio: 1_000_000 }
     });
     const relaxedAudit = await relaxed.audit();
     if (relaxedAudit.issues.some((issue: { code: string }) => issue.code === 'ZIP_LIMIT_EXCEEDED')) {
-      throw new Error('zip ratio override did not win over agent profile default');
+      throw new Error('zip ratio override did not win over the untrusted safety-profile default');
     }
 
     let defaultedError: unknown;
     try {
       await openArchive(ratioZipBytes, {
         format: 'zip',
-        profile: 'agent',
+        safetyProfile: 'untrusted',
         limits: { maxEntries: 10_000 }
       });
     } catch (err) {
       defaultedError = err;
     }
     if (!(defaultedError instanceof ZipError) || defaultedError.code !== 'ZIP_LIMIT_EXCEEDED') {
-      throw new Error('zip unoverridden profile defaults did not apply under limits override');
+      throw new Error('zip unoverridden safetyProfile defaults did not apply under limits override');
     }
   }
 
@@ -1263,7 +1262,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
     }
     if (!sawGzipEntry) throw new Error('gzip header missing entry');
     const report = await gzipArchive.audit();
-    if (!report.ok) throw new Error('gzip header audit failed');
+    if (!report.isSafe) throw new Error('gzip header audit failed');
   }
 
   {
@@ -1281,12 +1280,6 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
     if (!sawOk) throw new Error('gzip fhcrc missing entry');
 
     const fhcrcBad = await Deno.readFile(new URL('../test/fixtures/gzip-fhcrc-bad.gz', import.meta.url));
-    const errorSchema = (JSON.parse(
-      new TextDecoder().decode(await Deno.readFile(new URL('../schemas/error.schema.json', import.meta.url)))
-    ) as unknown) as JsonSchema;
-    const { validateSchema } = (await import(new URL('./schema-validator.ts', import.meta.url).href)) as {
-      validateSchema: (schema: JsonSchema, value: unknown) => { ok: boolean; errors: string[] };
-    };
     let sawError = false;
     try {
       await openArchive(fhcrcBad, { format: 'gz' });
@@ -1295,10 +1288,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
       if (err.code !== 'COMPRESSION_GZIP_BAD_HEADER') {
         throw new Error(`unexpected gzip fhcrc error: ${err.code}`);
       }
-      const result = validateSchema(errorSchema, err.toJSON());
-      if (!result.ok) {
-        throw new Error(`gzip fhcrc error schema failed: ${result.errors.join('\\n')}`);
-      }
+      assertJsonSafe(err.toJSON(), 'gzip FHCRC error');
       sawError = true;
     }
     if (!sawError) throw new Error('gzip fhcrc bad fixture did not throw');
@@ -1375,54 +1365,35 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
   }
   if (!sawTxzHello) throw new Error('tar.xz missing hello.txt');
 
-  const errorSchema = (JSON.parse(
-    new TextDecoder().decode(await Deno.readFile(new URL('../schemas/error.schema.json', import.meta.url)))
-  ) as unknown) as JsonSchema;
-  const detectionSchema = (JSON.parse(
-    new TextDecoder().decode(await Deno.readFile(new URL('../schemas/detection-report.schema.json', import.meta.url)))
-  ) as unknown) as JsonSchema;
-  const auditSchema = (JSON.parse(
-    new TextDecoder().decode(await Deno.readFile(new URL('../schemas/audit-report.schema.json', import.meta.url)))
-  ) as unknown) as JsonSchema;
-  const normalizeSchema = (JSON.parse(
-    new TextDecoder().decode(await Deno.readFile(new URL('../schemas/normalize-report.schema.json', import.meta.url)))
-  ) as unknown) as JsonSchema;
-  const capabilitiesSchema = (JSON.parse(
-    new TextDecoder().decode(await Deno.readFile(new URL('../schemas/capabilities-report.schema.json', import.meta.url)))
-  ) as unknown) as JsonSchema;
-  const { validateSchema } = (await import(new URL('./schema-validator.ts', import.meta.url).href)) as {
-    validateSchema: (schema: JsonSchema, value: unknown) => { ok: boolean; errors: string[] };
-  };
-
   const tarZstBytes = await Deno.readFile(new URL('../test/fixtures/fixture.tar.zst', import.meta.url));
   const tarBrBytes = await Deno.readFile(new URL('../test/fixtures/fixture.tar.br', import.meta.url));
-  await assertUnsupportedFormat('tar.zst', tarZstBytes, 'COMPRESSION_UNSUPPORTED_ALGORITHM', errorSchema, validateSchema);
-  await assertUnsupportedFormat('tar.br', tarBrBytes, 'COMPRESSION_UNSUPPORTED_ALGORITHM', errorSchema, validateSchema);
+  await assertUnsupportedFormat('tar.zst', tarZstBytes, 'COMPRESSION_UNSUPPORTED_ALGORITHM');
+  await assertUnsupportedFormat('tar.br', tarBrBytes, 'COMPRESSION_UNSUPPORTED_ALGORITHM');
 
   const brBytes = await Deno.readFile(new URL('../test/fixtures/hello.txt.br', import.meta.url));
   const zstBytes = await Deno.readFile(new URL('../test/fixtures/hello.txt.zst', import.meta.url));
-  await assertUnsupportedFormat('br', brBytes, 'COMPRESSION_UNSUPPORTED_ALGORITHM', errorSchema, validateSchema);
-  await assertUnsupportedFormat('zst', zstBytes, 'COMPRESSION_UNSUPPORTED_ALGORITHM', errorSchema, validateSchema);
+  await assertUnsupportedFormat('br', brBytes, 'COMPRESSION_UNSUPPORTED_ALGORITHM');
+  await assertUnsupportedFormat('zst', zstBytes, 'COMPRESSION_UNSUPPORTED_ALGORITHM');
 
-  await assertWriterUnsupportedFormat('tar.br', errorSchema, validateSchema);
-  await assertWriterUnsupportedFormat('br', errorSchema, validateSchema);
-  await assertWriterUnsupportedFormat('tar.zst', errorSchema, validateSchema);
-  await assertWriterUnsupportedFormat('zst', errorSchema, validateSchema);
+  await assertWriterUnsupportedFormat('tar.br');
+  await assertWriterUnsupportedFormat('br');
+  await assertWriterUnsupportedFormat('tar.zst');
+  await assertWriterUnsupportedFormat('zst');
 
-  await assertAuditNormalizeRoundtrip(zipArchive, auditSchema, normalizeSchema, validateSchema);
-  await assertAuditNormalizeRoundtrip(tarArchive, auditSchema, normalizeSchema, validateSchema);
-  await assertAuditNormalizeRoundtrip(tgzArchive, auditSchema, normalizeSchema, validateSchema);
+  await assertAuditNormalizeRoundtrip(zipArchive);
+  await assertAuditNormalizeRoundtrip(tarArchive);
+  await assertAuditNormalizeRoundtrip(tgzArchive);
   await closeArchive(zipArchive);
 
   const tarBz2ArchiveForNormalize = await openArchive(tarBz2Bytes);
-  await assertAuditNormalizeRoundtrip(tarBz2ArchiveForNormalize, auditSchema, normalizeSchema, validateSchema);
+  await assertAuditNormalizeRoundtrip(tarBz2ArchiveForNormalize);
 
   const txzArchiveForNormalize = await openArchive(txzBytes);
-  await assertAuditNormalizeRoundtrip(txzArchiveForNormalize, auditSchema, normalizeSchema, validateSchema);
+  await assertAuditNormalizeRoundtrip(txzArchiveForNormalize);
 
-  await assertSingleFileAuditNormalize(gzArchive, auditSchema, errorSchema, validateSchema);
-  await assertSingleFileAuditNormalize(bz2Archive, auditSchema, errorSchema, validateSchema);
-  await assertSingleFileAuditNormalize(xzArchive, auditSchema, errorSchema, validateSchema);
+  await assertSingleFileAuditNormalize(gzArchive);
+  await assertSingleFileAuditNormalize(bz2Archive);
+  await assertSingleFileAuditNormalize(xzArchive);
 
   {
     const bytes = await Deno.readFile(new URL('../test/fixtures/hello.txt.bz2', import.meta.url));
@@ -1436,8 +1407,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
       throw new Error('expected bzip2 resource limit error');
     }
     const json = error.toJSON() as { context?: Record<string, string> };
-    const result = validateSchema(errorSchema, json);
-    if (!result.ok) throw new Error(`bzip2 resource error schema failed: ${result.errors.join('\\n')}`);
+    assertJsonSafe(json, 'bzip2 resource error');
     if (!json.context?.requiredBlockSize || !json.context?.limitBlockSize) {
       throw new Error('bzip2 resource error missing context');
     }
@@ -1455,8 +1425,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
       throw new Error('expected concatenated bzip2 resource limit error');
     }
     const json = error.toJSON() as { context?: Record<string, string> };
-    const result = validateSchema(errorSchema, json);
-    if (!result.ok) throw new Error(`concat bzip2 resource error schema failed: ${result.errors.join('\\n')}`);
+    assertJsonSafe(json, 'concatenated bzip2 resource error');
     if (!json.context?.requiredBlockSize || !json.context?.limitBlockSize) {
       throw new Error('concat bzip2 resource error missing context');
     }
@@ -1480,8 +1449,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
       throw new Error('expected xz resource limit error');
     }
     const json = error.toJSON() as { context?: Record<string, string> };
-    const result = validateSchema(errorSchema, json);
-    if (!result.ok) throw new Error(`xz resource error schema failed: ${result.errors.join('\\n')}`);
+    assertJsonSafe(json, 'XZ resource error');
     if (!json.context?.requiredDictionaryBytes || !json.context?.limitDictionaryBytes) {
       throw new Error('xz resource error missing context');
     }
@@ -1507,8 +1475,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
     }
     if (error.context?.check !== 'sha256') throw new Error('expected sha256 check context');
     const json = error.toJSON() as { context?: Record<string, string> };
-    const result = validateSchema(errorSchema, json);
-    if (!result.ok) throw new Error(`xz sha256 error schema failed: ${result.errors.join('\\n')}`);
+    assertJsonSafe(json, 'XZ SHA-256 error');
     if (!json.context?.check) throw new Error('xz sha256 error missing context');
   }
 
@@ -1526,8 +1493,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
       throw new Error('expected concatenated xz resource limit error');
     }
     const json = error.toJSON() as { context?: Record<string, string> };
-    const result = validateSchema(errorSchema, json);
-    if (!result.ok) throw new Error(`concat xz resource error schema failed: ${result.errors.join('\\n')}`);
+    assertJsonSafe(json, 'concatenated XZ resource error');
     if (!json.context?.requiredDictionaryBytes || !json.context?.limitDictionaryBytes) {
       throw new Error('concat xz resource error missing context');
     }
@@ -1541,8 +1507,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
     const bytes = await Deno.readFile(new URL('../test/fixtures/concat-two.xz', import.meta.url));
     const reader = await openArchive(bytes, { filename: 'concat-two.xz' });
     const report = await reader.audit({ limits: { maxXzIndexRecords: 1 } });
-    const auditResult = validateSchema(auditSchema, toJson(report));
-    if (!auditResult.ok) throw new Error(`xz index record audit schema failed: ${auditResult.errors.join('\\n')}`);
+    assertJsonSafe(report, 'XZ index record audit');
     const issue = report.issues.find((entry: { code?: string }) => entry.code === 'COMPRESSION_RESOURCE_LIMIT');
     if (!issue) throw new Error('missing xz index record limit issue');
     const details = issue.details as Record<string, string> | undefined;
@@ -1555,8 +1520,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
     const bytes = await Deno.readFile(new URL('../test/fixtures/concat-two.xz', import.meta.url));
     const reader = await openArchive(bytes, { filename: 'concat-two.xz' });
     const report = await reader.audit({ limits: { maxXzIndexBytes: 1 } });
-    const auditResult = validateSchema(auditSchema, toJson(report));
-    if (!auditResult.ok) throw new Error(`xz index byte audit schema failed: ${auditResult.errors.join('\\n')}`);
+    assertJsonSafe(report, 'XZ index byte audit');
     const issue = report.issues.find((entry: { code?: string }) => entry.code === 'COMPRESSION_RESOURCE_LIMIT');
     if (!issue) throw new Error('missing xz index byte limit issue');
     const details = issue.details as Record<string, string> | undefined;
@@ -1642,8 +1606,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
         throw new Error('expected xz index byte limit error for http preflight');
       }
       const json = error.toJSON();
-      const result = validateSchema(errorSchema, json);
-      if (!result.ok) throw new Error(`xz http preflight error schema failed: ${result.errors.join('\\n')}`);
+      assertJsonSafe(json, 'XZ HTTP byte-limit preflight error');
       if (server.stats.requests !== 2) {
         throw new Error(`xz http preflight unexpected request count: ${server.stats.requests}`);
       }
@@ -1669,8 +1632,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
         throw new Error('expected xz index record limit error for http preflight');
       }
       const json = error.toJSON();
-      const result = validateSchema(errorSchema, json);
-      if (!result.ok) throw new Error(`xz http preflight error schema failed: ${result.errors.join('\\n')}`);
+      assertJsonSafe(json, 'XZ HTTP record-limit preflight error');
       if (server.stats.requests !== 2) {
         throw new Error(`xz http preflight unexpected request count: ${server.stats.requests}`);
       }
@@ -1697,8 +1659,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
         throw new Error('expected xz dictionary limit error for http preflight');
       }
       const json = error.toJSON();
-      const result = validateSchema(errorSchema, json);
-      if (!result.ok) throw new Error(`xz http dictionary error schema failed: ${result.errors.join('\\n')}`);
+      assertJsonSafe(json, 'XZ HTTP dictionary error');
       if (server.stats.bytes >= 64 * 1024) {
         throw new Error(`xz http dictionary preflight served too many bytes: ${server.stats.bytes}`);
       }
@@ -1731,8 +1692,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
         throw new Error('expected ARCHIVE_HTTP_RANGE_UNSUPPORTED for xz no-range preflight');
       }
       const json = error.toJSON();
-      const result = validateSchema(errorSchema, json);
-      if (!result.ok) throw new Error(`xz no-range schema failed: ${result.errors.join('\\n')}`);
+      assertJsonSafe(json, 'XZ no-range error');
     } finally {
       server.close();
     }
@@ -1752,8 +1712,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
         throw new Error('expected ARCHIVE_HTTP_RESOURCE_CHANGED for xz etag mismatch preflight');
       }
       const json = error.toJSON() as { context?: Record<string, string> };
-      const result = validateSchema(errorSchema, json as Record<string, unknown>);
-      if (!result.ok) throw new Error(`xz resource-changed schema failed: ${result.errors.join('\\n')}`);
+      assertJsonSafe(json, 'XZ resource-changed error');
       if (json.context?.httpCode !== 'HTTP_RESOURCE_CHANGED') {
         throw new Error(`xz resource-changed missing httpCode: ${json.context?.httpCode ?? 'none'}`);
       }
@@ -1767,10 +1726,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
     const server = await startRangeServer(bytes, 'basic.zip');
     try {
       const reader = await openArchive(server.url, { format: 'zip' });
-      const detectionResult = validateSchema(detectionSchema, toJson(reader.detection));
-      if (!detectionResult.ok) {
-        throw new Error(`zip http success detection schema failed: ${detectionResult.errors.join('\n')}`);
-      }
+      assertJsonSafe(reader.detection, 'ZIP HTTP detection');
       const names: string[] = [];
       for await (const entry of reader.entries()) {
         names.push(entry.name);
@@ -1896,8 +1852,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
         throw new Error('zip url no-range did not throw ZIP_HTTP_RANGE_UNSUPPORTED');
       }
       const json = error.toJSON() as { code?: string };
-      const result = validateSchema(errorSchema, json);
-      if (!result.ok) throw new Error(`zip url no-range schema failed: ${result.errors.join('\\n')}`);
+      assertJsonSafe(json, 'ZIP URL no-range error');
       if (json.code !== 'ZIP_HTTP_RANGE_UNSUPPORTED') {
         throw new Error('zip url no-range error code mismatch');
       }
@@ -1925,8 +1880,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
         throw new Error('zip url no-range slow did not throw ZIP_HTTP_RANGE_UNSUPPORTED');
       }
       const json = error.toJSON() as { code?: string };
-      const result = validateSchema(errorSchema, json);
-      if (!result.ok) throw new Error(`zip url no-range slow schema failed: ${result.errors.join('\\n')}`);
+      assertJsonSafe(json, 'ZIP URL slow no-range error');
       if (serverNoRangeSlow.stats.bytes > 4096) {
         throw new Error(`zip url no-range slow served too many bytes (${serverNoRangeSlow.stats.bytes})`);
       }
@@ -1973,8 +1927,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
         throw new Error(`zip url change produced ${outputLength} bytes before failure`);
       }
       const json = error.toJSON() as { code?: string };
-      const result = validateSchema(errorSchema, json);
-      if (!result.ok) throw new Error(`zip url change schema failed: ${result.errors.join('\\n')}`);
+      assertJsonSafe(json, 'ZIP URL resource-changed error');
       if (serverChange.stats.bytes > budget) {
         throw new Error(`zip url change exceeded budget ${budget} (${serverChange.stats.bytes})`);
       }
@@ -2020,8 +1973,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
         throw new Error('zip url if-range-200 did not throw ZIP_HTTP_RESOURCE_CHANGED');
       }
       const json = error.toJSON() as { code?: string };
-      const result = validateSchema(errorSchema, json);
-      if (!result.ok) throw new Error(`zip url if-range-200 schema failed: ${result.errors.join('\\n')}`);
+      assertJsonSafe(json, 'ZIP URL If-Range error');
       if (serverIfRange200.stats.bytes > budget) {
         throw new Error(`zip url if-range-200 exceeded budget ${budget} (${serverIfRange200.stats.bytes})`);
       }
@@ -2086,8 +2038,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
         throw new Error('zip url content-encoding did not throw ZIP_HTTP_CONTENT_ENCODING');
       }
       const json = error.toJSON() as { code?: string };
-      const result = validateSchema(errorSchema, json);
-      if (!result.ok) throw new Error(`zip url content-encoding schema failed: ${result.errors.join('\\n')}`);
+      assertJsonSafe(json, 'ZIP URL content-encoding error');
       if (serverEncoded.stats.bytes > budget) {
         throw new Error(`zip url content-encoding exceeded budget ${budget} (${serverEncoded.stats.bytes})`);
       }
@@ -2118,8 +2069,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
         throw new Error('zip url content-encoding slow did not throw ZIP_HTTP_CONTENT_ENCODING');
       }
       const json = error.toJSON() as { code?: string };
-      const result = validateSchema(errorSchema, json);
-      if (!result.ok) throw new Error(`zip url content-encoding slow schema failed: ${result.errors.join('\\n')}`);
+      assertJsonSafe(json, 'ZIP URL slow content-encoding error');
       if (serverEncodedSlow.stats.bytes > 4096) {
         throw new Error(`zip url content-encoding slow served too many bytes (${serverEncodedSlow.stats.bytes})`);
       }
@@ -2143,8 +2093,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
         throw new Error('zip url bad content-range did not throw ZIP_HTTP_RANGE_INVALID');
       }
       const json = error.toJSON() as { code?: string };
-      const result = validateSchema(errorSchema, json);
-      if (!result.ok) throw new Error(`zip url bad content-range schema failed: ${result.errors.join('\\n')}`);
+      assertJsonSafe(json, 'ZIP URL bad content-range error');
       if (serverBadRange.stats.bytes > budget) {
         throw new Error(`zip url bad content-range exceeded budget ${budget} (${serverBadRange.stats.bytes})`);
       }
@@ -2180,8 +2129,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
         throw new Error('zip url short-body did not throw ZIP_HTTP_BAD_RESPONSE');
       }
       const json = error.toJSON() as { code?: string };
-      const result = validateSchema(errorSchema, json);
-      if (!result.ok) throw new Error(`zip url short-body schema failed: ${result.errors.join('\\n')}`);
+      assertJsonSafe(json, 'ZIP URL short-body error');
     } finally {
       serverShortBody.close();
     }
@@ -2221,8 +2169,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
         throw new Error('zip url weak etag mismatch did not throw ZIP_HTTP_RESOURCE_CHANGED');
       }
       const json = error.toJSON() as { code?: string };
-      const result = validateSchema(errorSchema, json);
-      if (!result.ok) throw new Error(`zip url weak etag schema failed: ${result.errors.join('\\n')}`);
+      assertJsonSafe(json, 'ZIP URL weak ETag error');
       if (!serverWeak.stats.ifRanges.every((value) => value === undefined)) {
         throw new Error('zip url weak etag should not send If-Range');
       }
@@ -2256,8 +2203,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
         throw new Error('zip url require-strong-etag did not throw ZIP_HTTP_STRONG_ETAG_REQUIRED');
       }
       const json = error.toJSON() as { code?: string };
-      const result = validateSchema(errorSchema, json);
-      if (!result.ok) throw new Error(`zip url strong etag schema failed: ${result.errors.join('\\n')}`);
+      assertJsonSafe(json, 'ZIP URL strong ETag error');
       if (serverStrongRequired.stats.bytes > budget) {
         throw new Error(`zip url require-strong-etag exceeded budget ${budget} (${serverStrongRequired.stats.bytes})`);
       }
@@ -2276,10 +2222,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
     const server = await startRangeServer(bytes, 'hello.txt.xz');
     try {
       const reader = await openArchive(server.url, { format: 'xz', limits: { maxXzPreflightBlockHeaders: 1 } });
-      const detectionResult = validateSchema(detectionSchema, toJson(reader.detection));
-      if (!detectionResult.ok) {
-        throw new Error(`xz http success detection schema failed: ${detectionResult.errors.join('\n')}`);
-      }
+      assertJsonSafe(reader.detection, 'XZ HTTP detection');
       let sawEntry = false;
       for await (const entry of reader.entries()) {
         const data = await collect(await entry.open());
@@ -2289,8 +2232,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
       }
       if (!sawEntry) throw new Error('xz http success missing entry');
       const report = await reader.audit();
-      const auditResult = validateSchema(auditSchema, toJson(report));
-      if (!auditResult.ok) throw new Error(`xz http success audit schema failed: ${auditResult.errors.join('\\n')}`);
+      assertJsonSafe(report, 'XZ HTTP audit');
       const incomplete = report.issues.find((entry: { code?: string }) => entry.code === 'COMPRESSION_RESOURCE_PREFLIGHT_INCOMPLETE');
       if (incomplete) throw new Error('xz http success preflight marked incomplete');
       const expectedRanges = expectedTailRanges(bytes.length, 32 * 1024, 32 * 1024);
@@ -2326,8 +2268,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
       }
       if (!sawEntry) throw new Error('xz many-blocks missing entry');
       const report = await reader.audit();
-      const auditResult = validateSchema(auditSchema, toJson(report));
-      if (!auditResult.ok) throw new Error(`xz many-blocks audit schema failed: ${auditResult.errors.join('\\n')}`);
+      assertJsonSafe(report, 'XZ many-blocks audit');
       const incomplete = report.issues.find((entry: { code?: string }) => entry.code === 'COMPRESSION_RESOURCE_PREFLIGHT_INCOMPLETE');
       if (!incomplete) throw new Error('xz many-blocks missing preflight incomplete issue');
       const details = incomplete.details as Record<string, string> | undefined;
@@ -2394,10 +2335,12 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
 
   for (const [fixtureName, expected] of Object.entries(expectedIssues)) {
     const bytes = await Deno.readFile(new URL(fixtureName, ambiguousRoot));
-    const reader = await openArchive(bytes, { filename: fixtureName });
-    const audit = await reader.audit({ profile: 'agent' });
-    const auditResult = validateSchema(auditSchema, toJson(audit));
-    if (!auditResult.ok) throw new Error(`ambiguous audit schema failed: ${auditResult.errors.join('\\n')}`);
+    const reader = await openArchive(bytes, {
+      filename: fixtureName,
+      safetyProfile: 'untrusted'
+    });
+    const audit = await reader.audit();
+    assertJsonSafe(audit, `ambiguous audit for ${fixtureName}`);
     const actualIssues = sortIssues(summarizeIssues(audit.issues));
     const expectedIssuesSorted = sortIssues(expected);
     if (JSON.stringify(actualIssues) !== JSON.stringify(expectedIssuesSorted)) {
@@ -2441,8 +2384,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
       const err = error as ArchiveError | ZipError;
       if (err.code !== expectation.errorCode) throw new Error(`unexpected error code for ${fixtureName}`);
       const json = err.toJSON() as { entryName?: string };
-      const result = validateSchema(errorSchema, json);
-      if (!result.ok) throw new Error(`ambiguous error schema failed for ${fixtureName}: ${result.errors.join('\\n')}`);
+      assertJsonSafe(json, `ambiguous error for ${fixtureName}`);
       if (json.entryName !== expectation.entryName) {
         throw new Error(`ambiguous error context mismatch for ${fixtureName}`);
       }
@@ -2479,10 +2421,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
   }
   if (!sawConcat) throw new Error('concat bz2 missing entry');
 
-  const capsResult = validateSchema(capabilitiesSchema, caps);
-  if (!capsResult.ok) {
-    throw new Error(`capabilities schema validation failed: ${capsResult.errors.join('\\n')}`);
-  }
+  assertJsonSafe(caps, 'compression capabilities');
 });
 
 function readableFromBytes(data: Uint8Array): ReadableStream<Uint8Array> {
@@ -2494,8 +2433,14 @@ function readableFromBytes(data: Uint8Array): ReadableStream<Uint8Array> {
   });
 }
 
-function toJson(value: unknown): unknown {
-  return JSON.parse(JSON.stringify(value));
+function assertJsonSafe(value: unknown, label: string): void {
+  try {
+    const json = JSON.stringify(value);
+    if (json === undefined) throw new Error('JSON.stringify returned undefined');
+    JSON.parse(json);
+  } catch (cause) {
+    throw new Error(`${label} must be JSON-safe`, { cause });
+  }
 }
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
@@ -2524,8 +2469,11 @@ function sortIssues(issues: IssueSummary[]): IssueSummary[] {
 }
 
 async function normalizeToBytes(reader: {
-  normalizeToWritable?: (writable: WritableStream<Uint8Array>, options?: { isDeterministic?: boolean }) => Promise<unknown>;
-}): Promise<{ report: unknown; bytes: Uint8Array }> {
+  normalizeToWritable?: (
+    writable: WritableStream<Uint8Array>,
+    options?: { isDeterministic?: boolean }
+  ) => Promise<ArchiveNormalizeReport>;
+}): Promise<{ report: ArchiveNormalizeReport; bytes: Uint8Array }> {
   const normalizeToWritable = reader.normalizeToWritable?.bind(reader);
   if (!normalizeToWritable) throw new Error('normalizeToWritable missing');
   const chunks: Uint8Array[] = [];
@@ -2540,43 +2488,36 @@ async function normalizeToBytes(reader: {
 
 async function assertAuditNormalizeRoundtrip(
   reader: {
-    audit: (options?: AuditOptions) => Promise<unknown>;
-    normalizeToWritable?: (writable: WritableStream<Uint8Array>, options?: { isDeterministic?: boolean }) => Promise<unknown>;
-  },
-  auditSchema: JsonSchema,
-  normalizeSchema: JsonSchema,
-  validateSchema: (schema: JsonSchema, value: unknown) => { ok: boolean; errors: string[] }
+    audit: (options?: AuditOptions) => Promise<ArchiveAuditReport>;
+    normalizeToWritable?: (
+      writable: WritableStream<Uint8Array>,
+      options?: { isDeterministic?: boolean }
+    ) => Promise<ArchiveNormalizeReport>;
+  }
 ): Promise<void> {
-  const audit = await reader.audit({ profile: 'agent' });
-  const auditResult = validateSchema(auditSchema, toJson(audit));
-  if (!auditResult.ok) throw new Error(`audit schema validation failed: ${auditResult.errors.join('\\n')}`);
-  if (!(audit as { ok?: boolean }).ok) throw new Error('audit report not ok');
+  const audit = await reader.audit();
+  assertJsonSafe(audit, 'audit report');
+  if (!audit.isSafe) throw new Error('audit report is unsafe');
 
   const normalized = await normalizeToBytes(reader);
-  const normalizeResult = validateSchema(normalizeSchema, toJson(normalized.report));
-  if (!normalizeResult.ok) throw new Error(`normalize schema validation failed: ${normalizeResult.errors.join('\\n')}`);
-  if (!(normalized.report as { ok?: boolean }).ok) throw new Error('normalize report not ok');
+  assertJsonSafe(normalized.report, 'normalize report');
+  if (!normalized.report.isSuccessful) throw new Error('normalization was unsuccessful');
 
   const reopened = await openArchive(normalized.bytes);
-  const audit2 = await reopened.audit({ profile: 'agent' });
-  const audit2Result = validateSchema(auditSchema, toJson(audit2));
-  if (!audit2Result.ok) throw new Error(`normalized audit schema validation failed: ${audit2Result.errors.join('\\n')}`);
-  if (!(audit2 as { ok?: boolean }).ok) throw new Error('normalized audit report not ok');
+  const audit2 = await reopened.audit();
+  assertJsonSafe(audit2, 'normalized audit report');
+  if (!audit2.isSafe) throw new Error('normalized audit report is unsafe');
 }
 
 async function assertSingleFileAuditNormalize(
   reader: {
-    audit: (options?: AuditOptions) => Promise<unknown>;
+    audit: (options?: AuditOptions) => Promise<ArchiveAuditReport>;
     normalizeToWritable?: (writable: WritableStream<Uint8Array>) => Promise<unknown>;
-  },
-  auditSchema: JsonSchema,
-  errorSchema: JsonSchema,
-  validateSchema: (schema: JsonSchema, value: unknown) => { ok: boolean; errors: string[] }
+  }
 ): Promise<void> {
-  const audit = await reader.audit({ profile: 'agent' });
-  const auditResult = validateSchema(auditSchema, toJson(audit));
-  if (!auditResult.ok) throw new Error(`single-file audit schema validation failed: ${auditResult.errors.join('\\n')}`);
-  if (!(audit as { ok?: boolean }).ok) throw new Error('single-file audit report not ok');
+  const audit = await reader.audit();
+  assertJsonSafe(audit, 'single-file audit report');
+  if (!audit.isSafe) throw new Error('single-file audit report is unsafe');
 
   const normalizeToWritable = reader.normalizeToWritable?.bind(reader);
   if (!normalizeToWritable) throw new Error('normalizeToWritable missing');
@@ -2590,21 +2531,16 @@ async function assertSingleFileAuditNormalize(
     throw new Error('expected ARCHIVE_UNSUPPORTED_FEATURE for single-file normalize');
   }
   const json = error.toJSON();
-  const result = validateSchema(errorSchema, json);
-  if (!result.ok) {
-    throw new Error(`single-file normalize error schema validation failed: ${result.errors.join('\\n')}`);
-  }
-  if (!json.hint || !json.context || typeof json.context !== 'object') {
-    throw new Error('expected hint/context for single-file normalize');
+  assertJsonSafe(json, 'single-file normalize error');
+  if (!json.message || !json.context || typeof json.context !== 'object') {
+    throw new Error('expected message/context for single-file normalize');
   }
 }
 
 async function assertUnsupportedFormat(
   format: 'tar.zst' | 'tar.br' | 'br' | 'zst',
   data: Uint8Array,
-  expectedCode: 'COMPRESSION_UNSUPPORTED_ALGORITHM',
-  schema: JsonSchema,
-  validateSchema: (schema: JsonSchema, value: unknown) => { ok: boolean; errors: string[] }
+  expectedCode: 'COMPRESSION_UNSUPPORTED_ALGORITHM'
 ): Promise<void> {
   let error: unknown;
   try {
@@ -2619,20 +2555,13 @@ async function assertUnsupportedFormat(
     throw new Error(`expected ${expectedCode} for ${format}`);
   }
   const json = error.toJSON();
-  const result = validateSchema(schema, json);
-  if (!result.ok) {
-    throw new Error(`error schema validation failed for ${format}: ${result.errors.join('\\n')}`);
-  }
-  if (!json.hint || !json.context || typeof json.context !== 'object') {
-    throw new Error(`expected hint/context for ${format}`);
+  assertJsonSafe(json, `${format} error`);
+  if (!json.message || !json.context || typeof json.context !== 'object') {
+    throw new Error(`expected message/context for ${format}`);
   }
 }
 
-async function assertWriterUnsupportedFormat(
-  format: 'tar.br' | 'br' | 'tar.zst' | 'zst',
-  schema: JsonSchema,
-  validateSchema: (schema: JsonSchema, value: unknown) => { ok: boolean; errors: string[] }
-): Promise<void> {
+async function assertWriterUnsupportedFormat(format: 'tar.br' | 'br' | 'tar.zst' | 'zst'): Promise<void> {
   let error: unknown;
   try {
     createArchiveWriter(format, new WritableStream<Uint8Array>({ write() {} }));
@@ -2646,12 +2575,9 @@ async function assertWriterUnsupportedFormat(
     throw new Error(`expected COMPRESSION_UNSUPPORTED_ALGORITHM for ${format} writer`);
   }
   const json = error.toJSON();
-  const result = validateSchema(schema, json);
-  if (!result.ok) {
-    throw new Error(`writer error schema validation failed for ${format}: ${result.errors.join('\\n')}`);
-  }
-  if (!json.hint || !json.context || typeof json.context !== 'object') {
-    throw new Error(`expected hint/context for ${format} writer`);
+  assertJsonSafe(json, `${format} writer error`);
+  if (!json.message || !json.context || typeof json.context !== 'object') {
+    throw new Error(`expected message/context for ${format} writer`);
   }
 }
 

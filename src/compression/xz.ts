@@ -4,9 +4,9 @@ import { Crc32 } from '../crc32.js';
 import { Crc64 } from '../crc64.js';
 import { Sha256 } from '../crypto/sha256.js';
 import { CompressionError } from '../compress/errors.js';
-import type { CompressionProfile } from '../compress/types.js';
+import type { SafetyProfile } from '../compress/types.js';
 import { emitStable } from '../streams/emit.js';
-import { AGENT_RESOURCE_LIMITS, DEFAULT_RESOURCE_LIMITS } from '../limits.js';
+import { UNTRUSTED_RESOURCE_LIMITS, DEFAULT_RESOURCE_LIMITS } from '../limits.js';
 import { createFilterChain, validateFilterChain, type ByteSink, type FilterSpec } from './xzFilters.js';
 
 export type XzDecompressOptions = {
@@ -15,13 +15,13 @@ export type XzDecompressOptions = {
   maxCompressionRatio?: number;
   maxDictionaryBytes?: bigint | number;
   maxBufferedInputBytes?: number;
-  profile?: CompressionProfile;
+  safetyProfile?: SafetyProfile;
 };
 
 export type XzLimitOptions = {
   maxDictionaryBytes?: bigint | number;
   maxBufferedInputBytes?: number;
-  profile?: CompressionProfile;
+  safetyProfile?: SafetyProfile;
 };
 
 const HEADER_MAGIC = new Uint8Array([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
@@ -35,14 +35,7 @@ type ResolvedOptions = {
   maxCompressionRatio?: number;
   maxDictionaryBytes: bigint;
   maxBufferedInputBytes: number;
-  profile: CompressionProfile;
-};
-
-type XzDebugHook = {
-  maxBufferedInputBytes?: number;
-  maxDictionaryBytesUsed?: number;
-  totalBytesIn?: number;
-  totalBytesOut?: number;
+  safetyProfile: SafetyProfile;
 };
 
 type BlockRecord = {
@@ -53,15 +46,15 @@ type BlockRecord = {
 export function createXzDecompressStream(
   options: XzDecompressOptions = {}
 ): ReadableWritablePair<Uint8Array, Uint8Array> {
-  const profile = options.profile ?? 'strict';
-  const limitOptions: XzLimitOptions = { profile };
+  const safetyProfile = options.safetyProfile ?? 'strict';
+  const limitOptions: XzLimitOptions = { safetyProfile };
   if (options.maxDictionaryBytes !== undefined) limitOptions.maxDictionaryBytes = options.maxDictionaryBytes;
   if (options.maxBufferedInputBytes !== undefined) limitOptions.maxBufferedInputBytes = options.maxBufferedInputBytes;
   const resolvedLimits = resolveXzLimits(limitOptions);
   const resolved: ResolvedOptions = {
     maxDictionaryBytes: resolvedLimits.maxDictionaryBytes,
     maxBufferedInputBytes: resolvedLimits.maxBufferedInputBytes,
-    profile,
+    safetyProfile,
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.maxOutputBytes !== undefined ? { maxOutputBytes: toBigInt(options.maxOutputBytes) } : {}),
     ...(typeof options.maxCompressionRatio === 'number' && Number.isFinite(options.maxCompressionRatio)
@@ -70,11 +63,10 @@ export function createXzDecompressStream(
         : {}
       : {})
   };
-  const debug = (options as { __xzDebug?: XzDebugHook }).__xzDebug;
   let decoder: XzDecoder | null = null;
   return new TransformStream<Uint8Array, Uint8Array>({
     start(controller) {
-      decoder = new XzDecoder(resolved, (part) => emitStable(controller, part), debug);
+      decoder = new XzDecoder(resolved, (part) => emitStable(controller, part));
     },
     transform(chunk) {
       if (options.signal) throwIfAborted(options.signal);
@@ -92,9 +84,9 @@ export function resolveXzLimits(options: XzLimitOptions = {}): {
   maxDictionaryBytes: bigint;
   maxBufferedInputBytes: number;
 } {
-  const profile = options.profile ?? 'strict';
+  const safetyProfile = options.safetyProfile ?? 'strict';
   return {
-    maxDictionaryBytes: resolveMaxDictionaryBytes(options.maxDictionaryBytes, profile),
+    maxDictionaryBytes: resolveMaxDictionaryBytes(options.maxDictionaryBytes, safetyProfile),
     maxBufferedInputBytes:
       typeof options.maxBufferedInputBytes === 'number' && Number.isFinite(options.maxBufferedInputBytes)
         ? Math.max(1, Math.floor(options.maxBufferedInputBytes))
@@ -193,7 +185,6 @@ type XzState =
 class XzDecoder {
   private readonly queue: ByteQueue;
   private readonly output: OutputSink;
-  private readonly debug: XzDebugHook | undefined;
   private readonly blocks: BlockRecord[] = [];
   private streamFlags: Uint8Array = new Uint8Array(2);
   private checkType = 0;
@@ -210,21 +201,14 @@ class XzDecoder {
 
   constructor(
     private readonly options: ResolvedOptions,
-    emit: (chunk: Uint8Array) => void,
-    debug?: XzDebugHook
+    emit: (chunk: Uint8Array) => void
   ) {
-    this.debug = debug;
-    this.queue = new ByteQueue(debug);
-    this.output = new OutputSink(emit, options, debug);
-    if (this.debug) {
-      if (this.debug.totalBytesIn === undefined) this.debug.totalBytesIn = 0;
-      if (this.debug.totalBytesOut === undefined) this.debug.totalBytesOut = 0;
-    }
+    this.queue = new ByteQueue();
+    this.output = new OutputSink(emit, options);
   }
 
   push(chunk: Uint8Array): void {
     this.bytesIn += chunk.length;
-    if (this.debug) this.debug.totalBytesIn = this.bytesIn;
     this.queue.push(chunk);
     this.process();
     this.enforceBufferLimit();
@@ -301,7 +285,7 @@ class XzDecoder {
     const checkType = flags[1]! & 0x0f;
     const checkSize = checkSizeForId(checkType);
     const supported = isSupportedCheckType(checkType);
-    if (!supported && this.options.profile !== 'compat') {
+    if (!supported && this.options.safetyProfile !== 'compatible') {
       throw new CompressionError(
         'COMPRESSION_XZ_UNSUPPORTED_CHECK',
         `XZ check type ${describeCheck(checkType)} is not supported`,
@@ -408,10 +392,6 @@ class XzDecoder {
 
     const { lzma2Props } = validateFilterChain(filters);
     const dictionarySize = decodeDictionarySize(lzma2Props);
-    if (this.debug) {
-      const current = this.debug.maxDictionaryBytesUsed ?? 0;
-      if (dictionarySize > current) this.debug.maxDictionaryBytesUsed = dictionarySize;
-    }
     if (BigInt(dictionarySize) > this.options.maxDictionaryBytes) {
       throw new CompressionError(
         'COMPRESSION_RESOURCE_LIMIT',
@@ -709,18 +689,11 @@ class ByteQueue {
   length = 0;
   totalRead = 0;
   done = false;
-  private maxBuffered = 0;
-
-  constructor(private readonly debug?: XzDebugHook) {}
 
   push(chunk: Uint8Array): void {
     if (!chunk || chunk.length === 0) return;
     this.chunks.push(chunk);
     this.length += chunk.length;
-    if (this.length > this.maxBuffered) {
-      this.maxBuffered = this.length;
-      if (this.debug) this.debug.maxBufferedInputBytes = this.maxBuffered;
-    }
   }
 
   markDone(): void {
@@ -1196,8 +1169,7 @@ class OutputSink {
 
   constructor(
     private readonly emit: (chunk: Uint8Array) => void,
-    private readonly options: ResolvedOptions,
-    private readonly debug?: XzDebugHook
+    private readonly options: ResolvedOptions
   ) {}
 
   get totalOut(): bigint {
@@ -1215,7 +1187,6 @@ class OutputSink {
   writeByte(value: number): void {
     this.buffer[this.length++] = value;
     this.bytesOut += 1n;
-    if (this.debug) this.debug.totalBytesOut = Number(this.bytesOut);
     this.ensureLimits();
     if (this.length >= this.buffer.length) this.flush();
   }
@@ -1226,7 +1197,6 @@ class OutputSink {
     this.check?.update(chunk);
     this.emit(chunk);
     this.length = 0;
-    if (this.debug) this.debug.totalBytesOut = Number(this.bytesOut);
   }
 
   private ensureLimits(): void {
@@ -1514,9 +1484,9 @@ function decodeDictionarySize(props: number): number {
   return base * 2 ** shift;
 }
 
-function resolveMaxDictionaryBytes(value: bigint | number | undefined, profile: CompressionProfile): bigint {
+function resolveMaxDictionaryBytes(value: bigint | number | undefined, safetyProfile: SafetyProfile): bigint {
   if (value !== undefined) return toBigInt(value);
-  if (profile === 'agent') return toBigInt(AGENT_RESOURCE_LIMITS.maxXzDictionaryBytes);
+  if (safetyProfile === 'untrusted') return toBigInt(UNTRUSTED_RESOURCE_LIMITS.maxXzDictionaryBytes);
   return toBigInt(DEFAULT_RESOURCE_LIMITS.maxXzDictionaryBytes);
 }
 

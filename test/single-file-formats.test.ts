@@ -17,8 +17,8 @@ test('single-file gz extracts and normalizes as unsupported', async () => {
   assert.equal(decoder.decode(entries[0]!.data), expected);
   assertNoSeparators(entries[0]!.name);
 
-  const report = await reader.audit({ profile: 'agent' });
-  assert.equal(report.ok, true);
+  const report = await reader.audit();
+  assert.equal(report.isSafe, true);
   await assertNormalizeUnsupported(reader);
 });
 
@@ -33,8 +33,8 @@ test('single-file bz2 extracts and normalizes as unsupported', async () => {
   assert.equal(decoder.decode(entries[0]!.data), 'hello bzip2\n');
   assertNoSeparators(entries[0]!.name);
 
-  const report = await reader.audit({ profile: 'agent' });
-  assert.equal(report.ok, true);
+  const report = await reader.audit();
+  assert.equal(report.isSafe, true);
   await assertNormalizeUnsupported(reader);
 });
 
@@ -49,8 +49,8 @@ test('single-file xz extracts and normalizes as unsupported', async () => {
   assert.equal(decoder.decode(entries[0]!.data), 'hello from bytefold\n');
   assertNoSeparators(entries[0]!.name);
 
-  const report = await reader.audit({ profile: 'agent' });
-  assert.equal(report.ok, true);
+  const report = await reader.audit();
+  assert.equal(report.isSafe, true);
   await assertNormalizeUnsupported(reader);
 });
 
@@ -72,8 +72,8 @@ test('single-file br requires explicit hint and extracts', async () => {
   assert.equal(decoder.decode(entries[0]!.data), await readTextFixture('expected/hello.txt'));
   assertNoSeparators(entries[0]!.name);
 
-  const report = await reader.audit({ profile: 'agent' });
-  assert.equal(report.ok, true);
+  const report = await reader.audit();
+  assert.equal(report.isSafe, true);
   await assertNormalizeUnsupported(reader);
 });
 
@@ -88,8 +88,8 @@ test('single-file zst extracts and normalizes as unsupported', async () => {
   assert.equal(decoder.decode(entries[0]!.data), await readTextFixture('expected/hello.txt'));
   assertNoSeparators(entries[0]!.name);
 
-  const report = await reader.audit({ profile: 'agent' });
-  assert.equal(report.ok, true);
+  const report = await reader.audit();
+  assert.equal(report.isSafe, true);
   await assertNormalizeUnsupported(reader);
 });
 

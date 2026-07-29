@@ -1,11 +1,10 @@
 import { ArchiveError } from '../archive/errors.js';
 import { normalizePathForCollision, toCollisionKey } from '../text/caseFold.js';
-import type { ArchiveLimits, ArchiveProfile } from '../archive/types.js';
+import type { ArchiveLimits, SafetyProfile } from '../archive/types.js';
 import { readAllBytes } from '../streams/buffer.js';
 import { readableFromBytes } from '../streams/web.js';
 import { readResponseBytes, resolveInputMaxBytes } from '../streams/response.js';
-import { BYTEFOLD_REPORT_SCHEMA_VERSION } from '../reportSchema.js';
-import { AGENT_RESOURCE_LIMITS, DEFAULT_RESOURCE_LIMITS } from '../limits.js';
+import { UNTRUSTED_RESOURCE_LIMITS, DEFAULT_RESOURCE_LIMITS } from '../limits.js';
 import type {
   TarAuditOptions,
   TarAuditReport,
@@ -22,7 +21,7 @@ import { decodeNullTerminatedUtf8 } from '../binary.js';
 const BLOCK_SIZE = 512;
 
 const DEFAULT_LIMITS: Required<ArchiveLimits> = DEFAULT_RESOURCE_LIMITS;
-const AGENT_LIMITS: Required<ArchiveLimits> = AGENT_RESOURCE_LIMITS;
+const UNTRUSTED_LIMITS: Required<ArchiveLimits> = UNTRUSTED_RESOURCE_LIMITS;
 
 const TEXT_DECODER = new TextDecoder('utf-8');
 
@@ -38,9 +37,9 @@ type TarEntryRecord = TarEntry & {
  * ```ts
  * import { TarReader } from "../../mod.ts";
  *
- * const reader = await TarReader.fromUint8Array(bytes, { profile: "strict" });
- * const report = await reader.audit({ profile: "strict" });
- * console.log(report.ok);
+ * const reader = await TarReader.fromUint8Array(bytes, { safetyProfile: "strict" });
+ * const report = await reader.audit();
+ * console.log(report.isSafe);
  * ```
  */
 export class TarReader {
@@ -48,9 +47,9 @@ export class TarReader {
    * Resolved safety profile used for TAR audit/open defaults.
    * @internal
    */
-  private readonly profile: ArchiveProfile;
+  private readonly safetyProfile: SafetyProfile;
   /**
-   * Effective strict-mode flag after profile and option resolution.
+   * Effective strict-mode flag derived from the safety profile.
    * @internal
    */
   private readonly strict: boolean;
@@ -85,7 +84,7 @@ export class TarReader {
     options?: TarReaderOptions
   ) {
     const resolved = resolveReaderProfile(options);
-    this.profile = resolved.profile;
+    this.safetyProfile = resolved.safetyProfile;
     this.strict = resolved.strict;
     this.limits = resolved.limits;
     this.storeEntries = options?.shouldStoreEntries ?? true;
@@ -165,15 +164,15 @@ export class TarReader {
     const settings = this.resolveAuditSettings(options);
     const issues: TarIssue[] = [];
     const summary: TarAuditReport['summary'] = {
-      entries: 0,
-      warnings: 0,
-      errors: 0
+      entryCount: 0,
+      warningCount: 0,
+      errorCount: 0
     };
 
     const addIssue = (issue: TarIssue) => {
       issues.push(issue);
-      if (issue.severity === 'warning') summary.warnings += 1;
-      if (issue.severity === 'error') summary.errors += 1;
+      if (issue.severity === 'warning') summary.warningCount += 1;
+      if (issue.severity === 'error') summary.errorCount += 1;
     };
 
     if (!this.entriesList) {
@@ -182,7 +181,7 @@ export class TarReader {
         severity: 'error',
         message: 'Entries not loaded'
       });
-      return finalizeAuditReport(issues, summary);
+      return finalizeAuditReport(issues, summary, settings.safetyProfile);
     }
 
     const seenNames = new Map<string, string>();
@@ -191,7 +190,7 @@ export class TarReader {
     let total = 0n;
 
     for (const entry of this.entriesList) {
-      summary.entries += 1;
+      summary.entryCount += 1;
       const pathIssues = entryPathIssues(entry.name);
       for (const issue of pathIssues) {
         addIssue(issue);
@@ -266,14 +265,14 @@ export class TarReader {
     }
 
     const totalBytes = toSafeNumber(total);
-    if (totalBytes !== undefined) summary.totalBytes = totalBytes;
-    return finalizeAuditReport(issues, summary);
+    if (totalBytes !== undefined) summary.totalByteCount = totalBytes;
+    return finalizeAuditReport(issues, summary, settings.safetyProfile);
   }
 
-  /** Audit and throw if the archive fails the selected profile. */
+  /** Audit and throw if the archive fails the selected safety profile. */
   async assertSafe(options?: TarAuditOptions): Promise<void> {
     const report = await this.audit(options);
-    if (!report.ok) {
+    if (!report.isSafe) {
       throw new ArchiveError('ARCHIVE_AUDIT_FAILED', 'TAR audit failed');
     }
   }
@@ -294,19 +293,19 @@ export class TarReader {
     const onUnsupported = options?.onUnsupported ?? 'error';
 
     const issues: TarIssue[] = [];
-    const summary = {
-      entries: 0,
-      outputEntries: 0,
-      droppedEntries: 0,
-      renamedEntries: 0,
-      warnings: 0,
-      errors: 0
+    const summary: TarNormalizeReport['summary'] = {
+      entryCount: 0,
+      outputEntryCount: 0,
+      droppedEntryCount: 0,
+      renamedEntryCount: 0,
+      warningCount: 0,
+      errorCount: 0
     };
 
     const addIssue = (issue: TarIssue) => {
       issues.push(issue);
-      if (issue.severity === 'warning') summary.warnings += 1;
-      if (issue.severity === 'error') summary.errors += 1;
+      if (issue.severity === 'warning') summary.warningCount += 1;
+      if (issue.severity === 'error') summary.errorCount += 1;
     };
 
     const normalized = collectNormalizedEntries(this.entriesList, {
@@ -326,7 +325,7 @@ export class TarReader {
 
     for (const item of normalized) {
       throwIfAborted(signal);
-      summary.entries += 1;
+      summary.entryCount += 1;
       if (item.dropped) continue;
       const entry = item.entry;
       if (entry.isSymlink) {
@@ -337,7 +336,7 @@ export class TarReader {
           entryName: entry.name
         });
         if (onSymlink === 'drop') {
-          summary.droppedEntries += 1;
+          summary.droppedEntryCount += 1;
           continue;
         }
         throw new ArchiveError('ARCHIVE_UNSUPPORTED_FEATURE', 'Symlink entries are not allowed during normalization', {
@@ -352,7 +351,7 @@ export class TarReader {
           entryName: entry.name
         });
         if (onUnsupported === 'drop') {
-          summary.droppedEntries += 1;
+          summary.droppedEntryCount += 1;
           continue;
         }
         throw new ArchiveError('ARCHIVE_UNSUPPORTED_FEATURE', 'Hardlink entries are not allowed during normalization', {
@@ -380,17 +379,17 @@ export class TarReader {
         addIssue({
           code: 'TAR_UNSUPPORTED_ENTRY',
           severity: 'error',
-          message: (err as Error).message,
+          message: err instanceof Error ? err.message : String(err),
           entryName: entry.name
         });
         if (onUnsupported === 'drop') {
-          summary.droppedEntries += 1;
+          summary.droppedEntryCount += 1;
           continue;
         }
         throw err;
       }
 
-      summary.outputEntries += 1;
+      summary.outputEntryCount += 1;
     }
 
     await writer.close();
@@ -398,26 +397,23 @@ export class TarReader {
   }
 
   /**
-   * Resolve the effective audit profile, strictness, and limits for one audit call.
+   * Resolve the effective audit settings for one audit call.
    *
-   * This merges per-call overrides with the reader defaults established at
-   * construction time so `audit()` and `assertSafe()` evaluate the same policy.
+   * Per-call options can tighten resource ceilings without changing the reader's
+   * validation policy.
    */
   private resolveAuditSettings(options?: TarAuditOptions): {
-    profile: ArchiveProfile;
+    safetyProfile: SafetyProfile;
     strict: boolean;
     limits: Required<ArchiveLimits>;
     symlinkSeverity: 'info' | 'warning' | 'error';
   } {
-    const profile = options?.profile ?? this.profile;
-    const defaults = profile === this.profile ? { strict: this.strict, limits: this.limits } : resolveProfileDefaults(profile);
-    const strict = options?.isStrict ?? defaults.strict;
-    const limits = normalizeLimits(options?.limits, defaults.limits);
+    const limits = normalizeLimits(options?.limits, this.limits);
     return {
-      profile,
-      strict,
+      safetyProfile: this.safetyProfile,
+      strict: this.strict,
       limits,
-      symlinkSeverity: profile === 'agent' ? 'error' : 'warning'
+      symlinkSeverity: this.safetyProfile === 'untrusted' ? 'error' : 'warning'
     };
   }
 
@@ -438,27 +434,15 @@ export class TarReader {
 }
 
 function resolveReaderProfile(options?: TarReaderOptions): {
-  profile: ArchiveProfile;
+  safetyProfile: SafetyProfile;
   strict: boolean;
   limits: Required<ArchiveLimits>;
 } {
-  const profile = options?.profile ?? 'strict';
-  const defaults = profile === 'agent' ? AGENT_LIMITS : DEFAULT_LIMITS;
-  const strictDefault = profile === 'compat' ? false : true;
-  const strict = options?.isStrict ?? strictDefault;
+  const safetyProfile = options?.safetyProfile ?? 'strict';
+  const defaults = safetyProfile === 'untrusted' ? UNTRUSTED_LIMITS : DEFAULT_LIMITS;
+  const strictDefault = safetyProfile === 'compatible' ? false : true;
   const limits = normalizeLimits(options?.limits, defaults);
-  return { profile, strict, limits };
-}
-
-function resolveProfileDefaults(profile: ArchiveProfile): { strict: boolean; limits: Required<ArchiveLimits> } {
-  if (profile === 'compat') return { strict: false, limits: DEFAULT_LIMITS };
-  if (profile === 'agent') return { strict: true, limits: AGENT_LIMITS };
-  return { strict: true, limits: DEFAULT_LIMITS };
-}
-
-/** @internal */
-export function __getTarDefaultsForProfile(profile: ArchiveProfile): Required<ArchiveLimits> {
-  return resolveProfileDefaults(profile).limits;
+  return { safetyProfile, strict: strictDefault, limits };
 }
 
 function normalizeLimits(limits?: ArchiveLimits, defaults: Required<ArchiveLimits> = DEFAULT_LIMITS): Required<ArchiveLimits> {
@@ -587,24 +571,28 @@ function parseTarEntries(data: Uint8Array, options: { strict: boolean; limits: R
     const pax = pendingPax ? { ...pendingPax } : globalPax ? { ...globalPax } : undefined;
     pendingPax = null;
 
-    if (pax?.path) {
-      fullName = pax.path;
+    if (pax?.['path']) {
+      fullName = pax['path'];
     }
 
     let resolvedLink = linkName;
-    if (pax?.linkpath) {
-      resolvedLink = pax.linkpath;
+    if (pax?.['linkpath']) {
+      resolvedLink = pax['linkpath'];
     }
 
-    if (pax?.size) {
-      const parsedSize = parsePaxSize(pax.size);
+    if (pax?.['size']) {
+      const parsedSize = parsePaxSize(pax['size']);
       if (parsedSize !== undefined) {
         size = parsedSize;
       }
     }
 
     const entryType = typeFromFlag(typeflag);
-    const entryMtime = pax?.mtime ? parseMtime(pax.mtime) : mtime !== undefined ? new Date(Number(mtime) * 1000) : undefined;
+    const entryMtime = pax?.['mtime']
+      ? parseMtime(pax['mtime'])
+      : mtime !== undefined
+        ? new Date(Number(mtime) * 1000)
+        : undefined;
 
     const isDirectory = entryType === 'directory' || fullName.endsWith('/');
     const isSymlink = entryType === 'symlink';
@@ -805,8 +793,8 @@ function collectNormalizedEntries(
     onSymlink: 'error' | 'drop';
     addIssue: (issue: TarIssue) => void;
     summary: {
-      droppedEntries: number;
-      renamedEntries: number;
+      droppedEntryCount: number;
+      renamedEntryCount: number;
     };
   }
 ): Array<{ entry: TarEntryRecord; normalizedName: string; dropped: boolean }> {
@@ -839,7 +827,7 @@ function collectNormalizedEntries(
       }
       if (params.onDuplicate === 'last-wins') {
         out[existingIndex]!.dropped = true;
-        params.summary.droppedEntries += 1;
+        params.summary.droppedEntryCount += 1;
       } else if (params.onDuplicate === 'rename') {
         targetName = resolveConflictName(targetName, nameIndex, caseIndex);
         renamed = true;
@@ -890,7 +878,7 @@ function collectNormalizedEntries(
         const previous = nameIndex.get(existingCase.target);
         if (previous !== undefined) {
           out[previous]!.dropped = true;
-          params.summary.droppedEntries += 1;
+          params.summary.droppedEntryCount += 1;
         }
       } else if (params.onCaseCollision === 'rename') {
         targetName = resolveConflictName(targetName, nameIndex, caseIndex);
@@ -909,7 +897,7 @@ function collectNormalizedEntries(
     });
 
     if (renamed) {
-      params.summary.renamedEntries += 1;
+      params.summary.renamedEntryCount += 1;
     }
 
     out.push({
@@ -1022,79 +1010,25 @@ function clampMode(mode: number): number {
 
 function finalizeAuditReport(
   issues: TarIssue[],
-  summary: { entries: number; warnings: number; errors: number; totalBytes?: number }
+  summary: TarAuditReport['summary'],
+  safetyProfile: SafetyProfile
 ): TarAuditReport {
-  const sanitizedIssues = issues.map((issue) => ({
-    ...issue,
-    ...(issue.details ? { details: sanitizeDetails(issue.details) as Record<string, unknown> } : {})
-  }));
-  const report = {
-    schemaVersion: BYTEFOLD_REPORT_SCHEMA_VERSION,
-    ok: summary.errors === 0,
+  return {
+    isSafe: summary.errorCount === 0 && (safetyProfile !== 'untrusted' || summary.warningCount === 0),
     summary,
-    issues: sanitizedIssues
-  } as TarAuditReport & { toJSON: () => unknown };
-  report.toJSON = () => ({
-    schemaVersion: BYTEFOLD_REPORT_SCHEMA_VERSION,
-    ok: report.ok,
-    summary: report.summary,
-    issues: sanitizedIssues.map(issueToJson)
-  });
-  return report;
+    issues
+  };
 }
 
 function finalizeNormalizeReport(
   issues: TarIssue[],
-  summary: {
-    entries: number;
-    outputEntries: number;
-    droppedEntries: number;
-    renamedEntries: number;
-    warnings: number;
-    errors: number;
-  }
+  summary: TarNormalizeReport['summary']
 ): TarNormalizeReport {
-  const sanitizedIssues = issues.map((issue) => ({
-    ...issue,
-    ...(issue.details ? { details: sanitizeDetails(issue.details) as Record<string, unknown> } : {})
-  }));
-  const report = {
-    schemaVersion: BYTEFOLD_REPORT_SCHEMA_VERSION,
-    ok: summary.errors === 0,
-    summary,
-    issues: sanitizedIssues
-  } as TarNormalizeReport & { toJSON: () => unknown };
-  report.toJSON = () => ({
-    schemaVersion: BYTEFOLD_REPORT_SCHEMA_VERSION,
-    ok: report.ok,
-    summary: report.summary,
-    issues: sanitizedIssues.map(issueToJson)
-  });
-  return report;
-}
-
-function issueToJson(issue: TarIssue): Record<string, unknown> {
   return {
-    code: issue.code,
-    severity: issue.severity,
-    message: issue.message,
-    ...(issue.entryName ? { entryName: issue.entryName } : {}),
-    ...(issue.offset !== undefined ? { offset: issue.offset.toString() } : {}),
-    ...(issue.details ? { details: sanitizeDetails(issue.details) } : {})
+    isSuccessful: summary.errorCount === 0,
+    summary,
+    issues
   };
-}
-
-function sanitizeDetails(value: unknown): unknown {
-  if (typeof value === 'bigint') return value.toString();
-  if (Array.isArray(value)) return value.map(sanitizeDetails);
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-      out[key] = sanitizeDetails(val);
-    }
-    return out;
-  }
-  return value;
 }
 
 function toSafeNumber(value: bigint): number | undefined {

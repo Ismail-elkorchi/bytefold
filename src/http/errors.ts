@@ -1,4 +1,3 @@
-import { BYTEFOLD_REPORT_SCHEMA_VERSION } from '../reportSchema.js';
 import { sanitizeErrorContext } from '../errorContext.js';
 
 /** Stable HTTP range/session error codes. */
@@ -35,21 +34,17 @@ export class HttpError extends Error {
     this.cause = options?.cause;
   }
 
-  /** JSON-safe serialization with schemaVersion "1". */
+  /** Serialize this error into the stable JSON error contract. */
   toJSON(): {
-    schemaVersion: string;
     name: string;
     code: HttpErrorCode;
     message: string;
-    hint: string;
     context: Record<string, string>;
   } {
     return {
-      schemaVersion: BYTEFOLD_REPORT_SCHEMA_VERSION,
       name: this.name,
       code: this.code,
       message: this.message,
-      hint: this.message,
       context: sanitizeErrorContext(this.context)
     };
   }

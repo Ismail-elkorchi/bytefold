@@ -1,7 +1,8 @@
 import { ZipError } from '../errors.js';
 import { createBzip2DecompressStream } from './bzip2.js';
 import { createXzDecompressStream } from './xz.js';
-import type { CompressionProfile } from '../compress/types.js';
+import type { SafetyProfile } from '../compress/types.js';
+import { createWebCompressionStream, supportsWebCompressionStream } from './webStreams.js';
 
 export type CompressionAlgorithm = 'gzip' | 'deflate' | 'deflate-raw' | 'brotli' | 'zstd' | 'bzip2' | 'xz';
 export type CompressionMode = 'compress' | 'decompress';
@@ -22,14 +23,7 @@ export interface CompressionTransformOptions {
   maxDictionaryBytes?: bigint | number;
   maxBufferedInputBytes?: number;
   maxBzip2BlockSize?: number;
-  /** @internal */
-  __xzDebug?: {
-    maxBufferedInputBytes?: number;
-    maxDictionaryBytesUsed?: number;
-    totalBytesIn?: number;
-    totalBytesOut?: number;
-  };
-  profile?: CompressionProfile;
+  safetyProfile?: SafetyProfile;
 }
 
 export async function createCompressTransform(
@@ -81,8 +75,7 @@ async function createTransform(
       ...(options.maxCompressionRatio !== undefined ? { maxCompressionRatio: options.maxCompressionRatio } : {}),
       ...(options.maxDictionaryBytes !== undefined ? { maxDictionaryBytes: options.maxDictionaryBytes } : {}),
       ...(options.maxBufferedInputBytes !== undefined ? { maxBufferedInputBytes: options.maxBufferedInputBytes } : {}),
-      ...(options.__xzDebug ? { __xzDebug: options.__xzDebug } : {}),
-      ...(options.profile ? { profile: options.profile } : {})
+      ...(options.safetyProfile ? { safetyProfile: options.safetyProfile } : {})
     });
     return attachProgress(transform, options.onProgress);
   }
@@ -140,21 +133,9 @@ function supportsWebCompression(algorithm: CompressionAlgorithm, mode: Compressi
   const key = `${mode}:${algorithm}`;
   const cached = webSupportCache.get(key);
   if (cached !== undefined) return cached;
-  let ok = false;
-  try {
-    if (mode === 'compress') {
-      const stream = new CompressionStream(algorithm as unknown as CompressionFormat);
-      void stream;
-    } else {
-      const stream = new DecompressionStream(algorithm as unknown as CompressionFormat);
-      void stream;
-    }
-    ok = true;
-  } catch {
-    ok = false;
-  }
-  webSupportCache.set(key, ok);
-  return ok;
+  const isSupported = supportsWebCompressionStream(algorithm, mode);
+  webSupportCache.set(key, isSupported);
+  return isSupported;
 }
 
 function createWebCompressionTransform(
@@ -164,12 +145,7 @@ function createWebCompressionTransform(
 ): ReadableWritablePair<Uint8Array, Uint8Array> {
   let transform: ReadableWritablePair<Uint8Array, Uint8Array>;
   try {
-    transform = (mode === 'compress'
-      ? new CompressionStream(algorithm as unknown as CompressionFormat)
-      : new DecompressionStream(algorithm as unknown as CompressionFormat)) as unknown as ReadableWritablePair<
-      Uint8Array,
-      Uint8Array
-    >;
+    transform = createWebCompressionStream(algorithm, mode);
   } catch {
     throw new ZipError('ZIP_UNSUPPORTED_METHOD', `Compression algorithm ${algorithm} is not supported by Web streams`);
   }

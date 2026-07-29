@@ -257,21 +257,21 @@ export class HttpRandomAccess implements RandomAccess {
     if (response.status === 200) {
       const mismatch = this.findValidatorMismatch(response);
       if (didSendIfRange) {
-        await rejectFromHeaders('HTTP_RESOURCE_CHANGED', 'Remote resource changed during range session', mismatch ?? {
+        return rejectFromHeaders('HTTP_RESOURCE_CHANGED', 'Remote resource changed during range session', mismatch ?? {
           expectedEtag: ifRange ?? 'unknown'
         });
       }
-      await rejectFromHeaders('HTTP_RANGE_UNSUPPORTED', 'Server does not support HTTP range requests');
+      return rejectFromHeaders('HTTP_RANGE_UNSUPPORTED', 'Server does not support HTTP range requests');
     }
 
     if (response.status === 416) {
-      await rejectFromHeaders('HTTP_RANGE_INVALID', 'HTTP range request was rejected by the server', {
+      return rejectFromHeaders('HTTP_RANGE_INVALID', 'HTTP range request was rejected by the server', {
         status: String(response.status)
       });
     }
 
     if (response.status !== 206) {
-      await rejectFromHeaders('HTTP_BAD_RESPONSE', `Unexpected HTTP status ${response.status}`);
+      return rejectFromHeaders('HTTP_BAD_RESPONSE', `Unexpected HTTP status ${response.status}`);
     }
 
     try {
@@ -284,22 +284,22 @@ export class HttpRandomAccess implements RandomAccess {
 
     const contentRangeHeader = response.headers.get('content-range');
     if (!contentRangeHeader) {
-      await rejectFromHeaders('HTTP_RANGE_INVALID', 'Missing Content-Range header', {
+      return rejectFromHeaders('HTTP_RANGE_INVALID', 'Missing Content-Range header', {
         range: `${start}-${end}`
       });
     }
-    const contentRange = contentRangeHeader!;
+    const contentRange = contentRangeHeader;
 
     const parsedContentRange = parseContentRange(contentRange.trim());
     if (!parsedContentRange) {
-      await rejectFromHeaders('HTTP_RANGE_INVALID', 'Malformed Content-Range header', {
+      return rejectFromHeaders('HTTP_RANGE_INVALID', 'Malformed Content-Range header', {
         contentRange
       });
     }
-    const parsedRange = parsedContentRange!;
+    const parsedRange = parsedContentRange;
 
     if (parsedRange.start !== start || parsedRange.end !== end) {
-      await rejectFromHeaders('HTTP_RANGE_INVALID', 'Content-Range does not match requested range', {
+      return rejectFromHeaders('HTTP_RANGE_INVALID', 'Content-Range does not match requested range', {
         requested: `${start}-${end}`,
         actual: `${parsedRange.start}-${parsedRange.end}`
       });
@@ -307,16 +307,16 @@ export class HttpRandomAccess implements RandomAccess {
 
     if (parsedRange.size === undefined) {
       if (options.shouldExpectTotalSize) {
-        await rejectFromHeaders('HTTP_SIZE_UNKNOWN', 'Unable to determine remote size from Content-Range');
+        return rejectFromHeaders('HTTP_SIZE_UNKNOWN', 'Unable to determine remote size from Content-Range');
       }
-      await rejectFromHeaders('HTTP_RANGE_INVALID', 'Content-Range did not include a total size', {
+      return rejectFromHeaders('HTTP_RANGE_INVALID', 'Content-Range did not include a total size', {
         contentRange
       });
     }
-    const parsedSize = parsedRange.size!;
+    const parsedSize = parsedRange.size;
 
     if (this.resolvedSizeBytes !== undefined && parsedSize !== this.resolvedSizeBytes) {
-      await rejectFromHeaders('HTTP_RESOURCE_CHANGED', 'Remote resource changed during range session', {
+      return rejectFromHeaders('HTTP_RESOURCE_CHANGED', 'Remote resource changed during range session', {
         expectedSize: this.resolvedSizeBytes.toString(),
         actualSize: parsedSize.toString()
       });
@@ -324,7 +324,7 @@ export class HttpRandomAccess implements RandomAccess {
 
     const expectedLength = Number(parsedRange.end - parsedRange.start + 1n);
     if (!Number.isFinite(expectedLength) || expectedLength < 0) {
-      await rejectFromHeaders('HTTP_RANGE_INVALID', 'Content-Range produced an invalid length', {
+      return rejectFromHeaders('HTTP_RANGE_INVALID', 'Content-Range produced an invalid length', {
         contentRange
       });
     }
@@ -332,18 +332,18 @@ export class HttpRandomAccess implements RandomAccess {
     const contentLengthHeader = response.headers.get('content-length');
     if (contentLengthHeader !== null) {
       if (!/^\d+$/.test(contentLengthHeader.trim())) {
-        await rejectFromHeaders('HTTP_BAD_RESPONSE', 'Invalid Content-Length header on HTTP range response', {
+        return rejectFromHeaders('HTTP_BAD_RESPONSE', 'Invalid Content-Length header on HTTP range response', {
           contentLength: contentLengthHeader
         });
       }
       const parsedContentLength = Number(contentLengthHeader);
       if (!Number.isSafeInteger(parsedContentLength) || parsedContentLength < 0) {
-        await rejectFromHeaders('HTTP_BAD_RESPONSE', 'Invalid Content-Length header on HTTP range response', {
+        return rejectFromHeaders('HTTP_BAD_RESPONSE', 'Invalid Content-Length header on HTTP range response', {
           contentLength: contentLengthHeader
         });
       }
       if (parsedContentLength !== expectedLength) {
-        await rejectFromHeaders('HTTP_BAD_RESPONSE', 'Content-Length does not match requested range', {
+        return rejectFromHeaders('HTTP_BAD_RESPONSE', 'Content-Length does not match requested range', {
           expectedLength: String(expectedLength),
           contentLength: String(parsedContentLength)
         });
@@ -407,13 +407,13 @@ export class HttpRandomAccess implements RandomAccess {
     const context: Record<string, string> = {};
     const etag = response.headers.get('etag');
     if (etag && this.pinnedEtag && etag !== this.pinnedEtag) {
-      context.expectedEtag = this.pinnedEtag;
-      context.actualEtag = etag;
+      context['expectedEtag'] = this.pinnedEtag;
+      context['actualEtag'] = etag;
     }
     const lastModified = response.headers.get('last-modified');
     if (lastModified && this.pinnedLastModified && lastModified !== this.pinnedLastModified) {
-      context.expectedLastModified = this.pinnedLastModified;
-      context.actualLastModified = lastModified;
+      context['expectedLastModified'] = this.pinnedLastModified;
+      context['actualLastModified'] = lastModified;
     }
     return Object.keys(context).length > 0 ? context : null;
   }

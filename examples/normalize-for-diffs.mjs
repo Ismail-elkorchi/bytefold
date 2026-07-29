@@ -5,7 +5,7 @@
  * Run:
  * - `node examples/normalize-for-diffs.mjs`
  * Expected output:
- * - JSON object with `{ ok: true, reportOk: true, outputBytes, warnings, errors }`.
+ * - JSON object with `{ isSuccessful: true, normalizationIsSuccessful: true, outputBytes, warningCount, errorCount }`.
  * Safety notes:
  * - Uses in-memory fixtures and writable collectors only.
  */
@@ -18,7 +18,7 @@ export async function run() {
     { name: "a/file-a.txt", content: "alpha" },
   ]);
 
-  const reader = await openArchive(inputBytes, { profile: "strict" });
+  const reader = await openArchive(inputBytes, { safetyProfile: "strict" });
   if (!reader.normalizeToWritable) {
     throw new Error("normalizeToWritable is unavailable for this format.");
   }
@@ -30,11 +30,11 @@ export async function run() {
   const normalizedBytes = collector.toBytes();
 
   const payload = {
-    ok: true,
-    reportOk: report.ok,
+    isSuccessful: true,
+    normalizationIsSuccessful: report.isSuccessful,
     outputBytes: normalizedBytes.byteLength,
-    warnings: report.summary.warnings,
-    errors: report.summary.errors,
+    warningCount: report.summary.warningCount,
+    errorCount: report.summary.errorCount,
   };
   console.log(JSON.stringify(payload, null, 2));
   return payload;

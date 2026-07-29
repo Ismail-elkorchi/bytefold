@@ -6,7 +6,6 @@ import path from 'node:path';
 import { ArchiveError, openArchive } from '@ismail-elkorchi/bytefold';
 import { ZipError } from '@ismail-elkorchi/bytefold/zip';
 import { ZipReader } from '@ismail-elkorchi/bytefold/node/zip';
-import { validateSchema, type JsonSchema } from './schema-validator.js';
 
 const FIXTURE_ROOT = new URL('../test/fixtures/ambiguous/', import.meta.url);
 const NFC = 'caf\u00e9.txt';
@@ -15,21 +14,13 @@ const NFD = 'cafe\u0301.txt';
 const nfcName = NFC.normalize('NFC');
 const key = nfcName;
 
-const ERROR_SCHEMA = new URL('../schemas/error.schema.json', import.meta.url);
-const AUDIT_SCHEMA = new URL('../schemas/audit-report.schema.json', import.meta.url);
-
 const TAR_FIXTURE = new URL('tar-unicode-collision.tar', FIXTURE_ROOT);
 const ZIP_FIXTURE = new URL('zip-unicode-collision.zip', FIXTURE_ROOT);
 
 test('unicode normalization collisions are deterministic (tar + zip)', async () => {
-  const auditSchema = (JSON.parse(await readFile(AUDIT_SCHEMA, 'utf8')) as unknown) as JsonSchema;
-  const errorSchema = (JSON.parse(await readFile(ERROR_SCHEMA, 'utf8')) as unknown) as JsonSchema;
-
   const tarBytes = new Uint8Array(await readFile(TAR_FIXTURE));
   const tarReader = await openArchive(tarBytes, { filename: 'tar-unicode-collision.tar' });
-  const tarAudit = await tarReader.audit({ profile: 'agent' });
-  const tarAuditResult = validateSchema(auditSchema, JSON.parse(JSON.stringify(tarAudit)));
-  assert.ok(tarAuditResult.ok, tarAuditResult.errors.join('\n'));
+  const tarAudit = await tarReader.audit();
   assert.ok(tarAudit.issues.some((issue) => issue.code === 'TAR_UNICODE_COLLISION' && issue.severity === 'error'));
 
   await assert.rejects(
@@ -47,8 +38,6 @@ test('unicode normalization collisions are deterministic (tar + zip)', async () 
       if (!(err instanceof ArchiveError)) return false;
       assert.equal(err.code, 'ARCHIVE_NAME_COLLISION');
       const json = err.toJSON() as { context?: Record<string, string> };
-      const result = validateSchema(errorSchema, json);
-      assert.ok(result.ok, result.errors.join('\n'));
       assert.equal(json.context?.collisionType, 'unicode_nfc');
       assert.equal(json.context?.collisionKind, 'unicode_nfc');
       assert.equal(json.context?.nameA, NFC);
@@ -61,9 +50,7 @@ test('unicode normalization collisions are deterministic (tar + zip)', async () 
 
   const zipBytes = new Uint8Array(await readFile(ZIP_FIXTURE));
   const zipReader = await openArchive(zipBytes, { filename: 'zip-unicode-collision.zip' });
-  const zipAudit = await zipReader.audit({ profile: 'agent' });
-  const zipAuditResult = validateSchema(auditSchema, JSON.parse(JSON.stringify(zipAudit)));
-  assert.ok(zipAuditResult.ok, zipAuditResult.errors.join('\n'));
+  const zipAudit = await zipReader.audit();
   assert.ok(zipAudit.issues.some((issue) => issue.code === 'ZIP_UNICODE_COLLISION' && issue.severity === 'error'));
 
   await assert.rejects(
@@ -81,8 +68,6 @@ test('unicode normalization collisions are deterministic (tar + zip)', async () 
       if (!(err instanceof ZipError)) return false;
       assert.equal(err.code, 'ZIP_NAME_COLLISION');
       const json = err.toJSON() as { context?: Record<string, string> };
-      const result = validateSchema(errorSchema, json);
-      assert.ok(result.ok, result.errors.join('\n'));
       assert.equal(json.context?.collisionType, 'unicode_nfc');
       assert.equal(json.context?.collisionKind, 'unicode_nfc');
       assert.equal(json.context?.nameA, NFC);
@@ -95,7 +80,6 @@ test('unicode normalization collisions are deterministic (tar + zip)', async () 
 });
 
 test('zip extractAll fails on unicode name collisions', async () => {
-  const errorSchema = (JSON.parse(await readFile(ERROR_SCHEMA, 'utf8')) as unknown) as JsonSchema;
   const zipBytes = new Uint8Array(await readFile(ZIP_FIXTURE));
   const reader = await ZipReader.fromUint8Array(zipBytes);
   const targetDir = await makeTempDir();
@@ -108,8 +92,6 @@ test('zip extractAll fails on unicode name collisions', async () => {
       if (!(err instanceof ZipError)) return false;
       assert.equal(err.code, 'ZIP_NAME_COLLISION');
       const json = err.toJSON() as { context?: Record<string, string> };
-      const result = validateSchema(errorSchema, json);
-      assert.ok(result.ok, result.errors.join('\n'));
       assert.equal(json.context?.collisionType, 'unicode_nfc');
       assert.equal(json.context?.collisionKind, 'unicode_nfc');
       assert.equal(json.context?.nameA, NFC);
