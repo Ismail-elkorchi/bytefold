@@ -1,55 +1,31 @@
 # AGENTS
 
-## Obey
-1. Run `npm run check` before declaring work done and report pass/fail.
-2. Keep runtime dependencies at 0; do not add WASM, native addons, or external tools.
-3. Default entrypoints MUST NOT import `node:*` at module-evaluation time.
-4. Maintain cross-runtime behavior (Node >= 24, Deno, Bun, Web) and deterministic, offline tests.
-5. Every behavior guarantee must be captured as a SPEC.md invariant with test references.
-6. Preserve strict TypeScript settings; do not weaken them.
+## Required
 
-## Do-not-obey
-1. Do not add runtime deps or networked tests.
-2. Do not weaken error codes, schema versions, or report shapes without migration guidance.
-3. Do not mutate any `Uint8Array` after it has been enqueued to a `ReadableStream`.
-4. Do not introduce format-specific logic outside the designated modules.
+1. Run `npm run check` before declaring work complete and report pass or fail.
+2. Keep runtime dependencies at zero. Do not add WASM, native addons, or runtime shell-outs.
+3. Keep default entrypoints free of `node:*` imports at module-evaluation time.
+4. Preserve strict TypeScript and cross-runtime behavior for Node >= 24, Deno, Bun, and Web.
+5. Keep tests deterministic and offline.
+6. Never mutate a `Uint8Array` after enqueueing it to a `ReadableStream`.
+7. Keep format-specific logic inside its designated archive or compression module.
 
-## Definition of Done
-1. `npm run check`
-2. SPEC.md updated for new guarantees and linked to tests.
-3. Naming choices stay explicit, proposition-style, and grep-friendly.
+## Changes
 
-## Commands
-- `npm run check:fast` (local sanity)
-- `npm run check` (required before completion)
+- Add focused tests for bug fixes and behavior changes.
+- Update public documentation and `CHANGELOG.md` when users need to understand a change.
+- New compression algorithms belong in compression types, streams, the codec registry, and compression tests.
+- New archive formats belong in `src/archive/**`, format types/modules, and archive tests.
+- New XZ filters or checks belong in `src/compression/xz.ts` and XZ conformance tests.
 
-## Doc structure rules
-- README is a front door (purpose, quickstart, when to use, doc map).
-- `docs/` holds tutorial/how-to/reference/explanation pages.
-- `SPEC.md` is reference; `ARCHITECTURE.md` is explanation.
-- `SECURITY.md` is security guidance; `CONTRIBUTING.md` is how-to.
+## Documentation
 
-## Doc constraints
-- No YAML frontmatter in public docs.
-- No private repo/workspace references in public docs.
-- No invisible Unicode selectors in public docs.
+- `README.md` is the front door.
+- `docs/` contains tutorials, how-to guides, and reference pages.
+- `SPEC.md` describes public behavior; `ARCHITECTURE.md` explains internal design.
+- Public docs must not contain private workspace references, YAML frontmatter, or invisible Unicode selectors.
 
-## Change grammar
-1. New compression algorithm: update `src/compress/types.ts`, `src/compression/streams.ts`, codec registry, tests under `test/`, SPEC.md, and `repo.manifest.yaml`.
-2. New archive format: update `src/archive/**`, `src/archive/types.ts`, tests under `test/`, SPEC.md, and README.md.
-3. New XZ filter/check support: update `src/compression/xz.ts` and `test/xz-utils-conformance.test.ts`.
-4. New docs: keep public docs free of YAML-style metadata blocks and avoid duplicate docs.
+## Releases
 
-## Forbidden patterns
-1. Importing `node:*` in default entrypoints at module evaluation.
-2. Runtime dependencies, wasm, native addons, or shelling out to external tools.
-3. Buffer aliasing: enqueued chunks later mutated by reused buffers.
-4. Tests that access the network or rely on non-deterministic data.
-
-## Dependency policy
-1. Runtime deps are forbidden.
-2. Dev deps require a written justification in CONTRIBUTING.md and a CHANGELOG entry.
-
-## Migration policy
-1. ALPHA (0.x): breaking changes are allowed when tests and contract docs are updated in the same change; codemods are not required.
-2. V1+: formal migration discipline (codemods + explicit migration notes) will be introduced.
+- Breaking changes are allowed during 0.x when tests, public contracts, and changelog guidance are updated together.
+- Do not weaken error codes, schema versions, or report shapes without migration guidance.

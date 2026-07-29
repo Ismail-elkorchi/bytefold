@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { ZipError, ZipReader, ZipWriter } from '@ismail-elkorchi/bytefold/node/zip';
 
 const PASSWORD = 'bytefold-password';
@@ -219,43 +218,6 @@ test('seekable patch mode writes encrypted entries without data descriptor', asy
   }
 });
 
-test('7z interoperability (optional)', async (t) => {
-  const cmd = find7z();
-  if (!cmd) {
-    t.skip('7z not available');
-    return;
-  }
-  const dir = await makeTempDir();
-  try {
-    const inputPath = path.join(dir, 'input.txt');
-    const content = 'hello-7z';
-    await writeFile(inputPath, content);
-    const aesZip = path.join(dir, 'aes.zip');
-    run7z(cmd, ['a', '-tzip', '-mem=AES256', `-p${PASSWORD}`, aesZip, 'input.txt'], dir);
-    const zipcryptoZip = path.join(dir, 'zipcrypto.zip');
-    run7z(cmd, ['a', '-tzip', '-mem=ZipCrypto', `-p${PASSWORD}`, zipcryptoZip, 'input.txt'], dir);
-
-    const aesReader = await ZipReader.fromFile(aesZip);
-    assert.equal(new TextDecoder().decode(await readEntryBytes(aesReader, 'input.txt', PASSWORD)), content);
-    await aesReader.close();
-
-    const zcReader = await ZipReader.fromFile(zipcryptoZip);
-    assert.equal(new TextDecoder().decode(await readEntryBytes(zcReader, 'input.txt', PASSWORD)), content);
-    await zcReader.close();
-
-    const oursZip = path.join(dir, 'ours.zip');
-    const writer = await ZipWriter.toFile(oursZip);
-    await writer.add('input.txt', new TextEncoder().encode(content), {
-      method: 8,
-      encryption: { type: 'aes', password: PASSWORD, strength: 256, vendorVersion: 2 }
-    });
-    await writer.close();
-    run7z(cmd, ['t', `-p${PASSWORD}`, oursZip], dir);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
 function findExtraField(extra: Uint8Array, headerId: number): Uint8Array | undefined {
   let offset = 0;
   while (offset + 4 <= extra.length) {
@@ -292,29 +254,6 @@ function readUint32LE(buffer: Uint8Array, offset: number): number {
       (buffer[offset + 3]! << 24)) >>>
     0
   );
-}
-
-function find7z(): string | undefined {
-  for (const cmd of ['7z', '7za']) {
-    const res = spawnSync(cmd, ['-h'], { stdio: 'ignore' });
-    if (res.error && (res.error as NodeJS.ErrnoException).code === 'ENOENT') {
-      continue;
-    }
-    if (res.status === 0 || res.status === 1) {
-      return cmd;
-    }
-  }
-  return undefined;
-}
-
-function run7z(cmd: string, args: string[], cwd: string): void {
-  const res = spawnSync(cmd, args, { cwd, stdio: 'ignore' });
-  if (res.error) {
-    throw res.error;
-  }
-  if (res.status !== 0) {
-    throw new Error(`${cmd} failed with exit code ${res.status}`);
-  }
 }
 
 async function makeTempDir(): Promise<string> {

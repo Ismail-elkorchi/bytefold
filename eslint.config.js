@@ -58,12 +58,7 @@ export default [
   {
     files: [
       'mod.ts',
-      'archive/**/*.ts',
-      'compress/**/*.ts',
-      'zip/**/*.ts',
-      'tar/**/*.ts',
-      'deno/**/*.ts',
-      'bun/**/*.ts'
+      'support/**/*.ts'
     ],
     languageOptions: {
       parser: tsParser,

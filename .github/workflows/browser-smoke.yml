@@ -9,41 +9,24 @@ permissions:
   contents: read
 
 concurrency:
-  group: browser-smoke-${{ github.workflow }}-${{ github.ref }}
+  group: browser-smoke-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  chromium-smoke:
-    name: Chromium browser smoke
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - name: Setup Node
-        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
-        with:
-          node-version: 24
-          cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
-      - name: Browser smoke tests
-        run: npm run test:browser
-      - name: Fail on tracked-file churn
-        shell: bash
-        run: |
-          if [[ -n "$(git status --porcelain=v1)" ]]; then
-            echo "Tracked files changed during browser smoke run:"
-            git status --porcelain=v1
-            exit 1
-          fi
-
-  firefox-smoke:
-    name: Firefox browser smoke
+  browser-smoke:
+    name: ${{ matrix.name }} browser smoke
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Chromium
+            browser: chromium
+          - name: Firefox
+            browser: firefox
+          - name: WebKit
+            browser: webkit
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -54,42 +37,12 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Install Firefox
-        run: npx playwright install --with-deps firefox
-      - name: Browser smoke tests
-        run: npm run test:browser:firefox
-      - name: Fail on tracked-file churn
+      - name: Install browser
+        run: npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Build
+        run: npm run build
+      - name: Test
+        run: npx playwright test --config=playwright.config.mjs --project=${{ matrix.browser }} --workers=1
+      - name: Verify clean worktree
         shell: bash
-        run: |
-          if [[ -n "$(git status --porcelain=v1)" ]]; then
-            echo "Tracked files changed during browser smoke run:"
-            git status --porcelain=v1
-            exit 1
-          fi
-
-  webkit-smoke:
-    name: WebKit browser smoke
-    runs-on: macos-latest
-    timeout-minutes: 40
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - name: Setup Node
-        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
-        with:
-          node-version: 24
-          cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Install WebKit
-        run: npx playwright install webkit
-      - name: Browser smoke tests
-        run: npm run test:browser:webkit
-      - name: Fail on tracked-file churn
-        shell: bash
-        run: |
-          if [[ -n "$(git status --porcelain=v1)" ]]; then
-            echo "Tracked files changed during browser smoke run:"
-            git status --porcelain=v1
-            exit 1
-          fi
+        run: test -z "$(git status --porcelain=v1)"

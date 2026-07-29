@@ -4,13 +4,13 @@
 
 | Version | Supported |
 | --- | --- |
-| `0.x` (ALPHA) | Yes |
-| `<0.4.0` | No |
+| Latest `0.x` release | Yes |
+| Older releases | No |
 
 ## Threat model
 - Inputs are untrusted: archives may be malformed, malicious, or crafted for resource exhaustion.
 - Common risks: zip bombs, oversized entries, path traversal, symlinks, corrupt headers, and CRC/check mismatches.
-- Agent usage: treat external inputs as hostile and prefer audit/normalize before extract.
+- Automation should treat external inputs as hostile and prefer audit/normalize before extract.
 
 ## Mitigations
 - Size and ratio limits for decompression and extraction, including high-level gzip/tgz profile ceilings before inflate.

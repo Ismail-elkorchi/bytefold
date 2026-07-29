@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a reproducible defect in Bytefold.
+description: Report a reproducible bytefold problem.
 title: "[Bug]: "
 labels:
   - bug
@@ -7,45 +7,29 @@ body:
   - type: textarea
     id: summary
     attributes:
-      label: Summary
-      description: What is wrong?
-      placeholder: A concise defect description.
+      label: What happened?
+      description: Include the error code or unexpected result.
     validations:
       required: true
   - type: textarea
     id: reproduction
     attributes:
-      label: Reproduction
-      description: Deterministic steps to reproduce.
-      placeholder: |
-        1. ...
-        2. ...
-        3. ...
+      label: Minimal reproduction
+      description: Share the smallest code sample and archive details that reproduce the problem.
     validations:
       required: true
-  - type: textarea
-    id: expected
+  - type: input
+    id: version
     attributes:
-      label: Expected behavior
-    validations:
-      required: true
-  - type: textarea
-    id: actual
-    attributes:
-      label: Actual behavior
+      label: bytefold version
+      placeholder: 0.8.1
     validations:
       required: true
   - type: input
     id: runtime
     attributes:
       label: Runtime
-      description: Node/Deno/Bun/Web and versions
+      description: Node, Deno, Bun, or browser and its version
       placeholder: Node 24.11.0
     validations:
       required: true
-  - type: textarea
-    id: evidence
-    attributes:
-      label: Verification evidence
-      description: Include `npm run check` output snippet and any failing test names.
-

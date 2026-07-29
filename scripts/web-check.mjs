@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const ROOT_DIR = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
-const ENTRY_POINT = path.join(ROOT_DIR, 'web', 'mod.ts');
+const ENTRY_POINT = path.join(ROOT_DIR, 'src', 'web', 'index.ts');
 const OUTFILE = path.join(ROOT_DIR, '.tmp', 'web-check', 'bundle.js');
 
 if (isEntrypoint()) {
