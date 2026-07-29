@@ -1,7 +1,7 @@
 # Reader and writer options
 
-This reference summarizes common option groups. For exhaustive detail, use
-`SPEC.md`.
+The exported TypeScript types are the exact option contract. This page explains
+which options usually matter.
 
 ## Safety profiles
 
@@ -49,8 +49,10 @@ needs hard ceilings.
 - Writer options and per-entry options are selected by the literal format, so ZIP-only and TAR-only fields cannot be mixed.
 - Encryption, progress callbacks, and other format-specific controls remain on the advanced `/zip` API instead of leaking through the unified façade.
 
-## Compression transform options
+## Compression options
 
+- `getCompressionCapabilities()` reports `canCompress`, `canDecompress`, and the
+  selected backend for each algorithm in the current runtime.
 - `createCompressor()` accepts `CompressorOptions`. `level` is valid for gzip/deflate (`-1` through `9`) and Zstandard (`-131072` through `22`); `quality` is valid for Brotli (`0` through `11`). Tuning is rejected when the selected Web Compression Streams backend cannot apply it.
 - `createDecompressor()` accepts `DecompressorOptions`. Direct ceilings are `maxOutputBytes`, `maxCompressionRatio`, `maxDictionaryBytes`, and `maxBufferedInputBytes`.
 - `limits` on a decompressor is narrowed to `DecompressionLimits`, containing only output, ratio, dictionary, XZ-buffer/index, and bzip2-block ceilings. Direct scalar values take precedence over the corresponding `limits` value.

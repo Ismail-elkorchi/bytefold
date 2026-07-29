@@ -1,12 +1,12 @@
 # bytefold
 
-Multi-format archive reader/writer with safety profiles and deterministic normalization.
+`bytefold` reads, audits, normalizes, and writes archives through Web Streams.
+It runs on Node, Deno, Bun, and browsers without runtime dependencies.
 
-Supports Node, Deno, Bun, and browsers.
-
-## What it is
-
-`bytefold` opens archives, audits safety conditions, and streams entry data with typed error/report contracts.
+Supported containers include ZIP and TAR, with gzip, bzip2, XZ, Zstandard, and
+Brotli compression where the runtime provides the required codec. See the
+[format and runtime table](SPEC.md#format-and-runtime-support)
+for exact coverage.
 
 ## Install
 
@@ -15,7 +15,7 @@ npm install @ismail-elkorchi/bytefold
 deno add jsr:@ismail-elkorchi/bytefold
 ```
 
-## Quickstart
+## Read an untrusted archive
 
 ```ts
 import { readFile } from "node:fs/promises";
@@ -23,61 +23,58 @@ import { openArchive } from "@ismail-elkorchi/bytefold";
 
 const input = await readFile("./archive.zip");
 const reader = await openArchive(input, { safetyProfile: "untrusted" });
+
 try {
   const report = await reader.audit();
-  if (!report.isSafe) throw new Error("archive audit failed");
+  if (!report.isSafe) {
+    console.error(report.issues);
+    throw new Error("Archive rejected");
+  }
 
-  await reader.assertSafe();
   for await (const entry of reader.entries()) {
     if (entry.isDirectory || entry.isSymlink) continue;
-    const data = await new Response(await entry.open()).arrayBuffer();
-    console.log(entry.name, data.byteLength);
+    const bytes = await new Response(await entry.open()).arrayBuffer();
+    console.log(entry.name, bytes.byteLength);
   }
 } finally {
   await reader.close();
 }
 ```
 
-## When not to use
+Audit before opening entry streams when the input is not trusted. Add explicit
+resource limits for internet-facing workflows; safety profiles provide defaults,
+not knowledge of your application's budget.
 
-- You only need a platform-specific native wrapper.
-- You need CommonJS entrypoints.
-- You need interactive archive browsing UI features.
+## Entry points
 
-## When to use
+| Import | Use it for |
+| --- | --- |
+| `@ismail-elkorchi/bytefold` | Unified archive and compression APIs |
+| `@ismail-elkorchi/bytefold/node` | Node files, URLs, and extraction |
+| `@ismail-elkorchi/bytefold/deno` | Deno files and URLs |
+| `@ismail-elkorchi/bytefold/bun` | Bun files and URLs |
+| `@ismail-elkorchi/bytefold/web` | Browser `Blob`, streams, and HTTPS URLs |
+| `@ismail-elkorchi/bytefold/zip` | Advanced ZIP readers, writers, errors, and codecs |
+| `@ismail-elkorchi/bytefold/tar` | Advanced TAR readers and writers |
+| `@ismail-elkorchi/bytefold/compress` | Raw compression streams and runtime capabilities |
 
-- You need a single API across runtimes for ZIP/TAR and layered compression formats.
-- You need explicit safety profiles for untrusted inputs.
-- You need deterministic audits and normalization.
+The package is ESM-only and requires Node 24 or newer when used on Node.
 
-## Compatibility
+## Security
 
-- Module system: ESM-only.
-- Runtimes: Node `>=24`, current Deno, current Bun, modern browsers (web entrypoint).
-- Web entrypoint means `@ismail-elkorchi/bytefold/web` (browser runtime with `Uint8Array`/`Blob`/`ReadableStream`/HTTPS URL inputs).
-- The quickstart snippet above is Node-oriented; Deno/Bun can pass `Uint8Array` from their runtime file APIs.
+Archive paths, symlinks, compressed sizes, and headers are attacker-controlled
+input. Use the `untrusted` profile, set limits, inspect audit issues, and keep
+the reader lifecycle inside `try`/`finally`.
 
-The package root is the high-level archive and compression façade. Import
-format-specific APIs such as `ZipReader`, `ZipError`, or `TarWriter` from
-`@ismail-elkorchi/bytefold/zip` or `@ismail-elkorchi/bytefold/tar`. Runtime
-transport helpers remain under `/node`, `/deno`, `/bun`, and `/web`.
+Password-protected ZIP support is for interoperability. Traditional ZipCrypto
+is weak and should not be treated as confidential storage.
 
-## Security note
-
-- ZIP password support exists for format compatibility and interoperability.
-- `bytefold` does not make a confidentiality guarantee for password-protected ZIP workflows.
-- Traditional ZipCrypto is weak and should not be treated as secure secrecy.
+See [SECURITY.md](SECURITY.md) for the threat model and private vulnerability
+reporting.
 
 ## Documentation
 
-- [Docs index](https://github.com/Ismail-elkorchi/bytefold/blob/main/docs/index.md)
-- [Tutorial: first safe archive read](https://github.com/Ismail-elkorchi/bytefold/blob/main/docs/tutorial/first-safe-read.md)
-- [Reference: reader and writer options](https://github.com/Ismail-elkorchi/bytefold/blob/main/docs/reference/options.md)
-
-## Verification
-
-```sh
-npm run examples:run
-npm run check:fast
-npm run check
-```
+- [Task guides and API reference](docs/index.md)
+- [Breaking-change history and migration guide](MIGRATION.md)
+- [Public behavior and format coverage](SPEC.md)
+- [Internal architecture](ARCHITECTURE.md)

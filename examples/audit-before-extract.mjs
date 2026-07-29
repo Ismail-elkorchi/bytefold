@@ -1,16 +1,5 @@
-/**
- * Goal: Show audit-first archive handling before streaming entry payloads.
- * Prereqs:
- * - Run from repo root after `npm run build`.
- * Run:
- * - `node examples/audit-before-extract.mjs`
- * Expected output:
- * - JSON object with `{ isSuccessful: true, isSafe: true, extracted }`.
- * Safety notes:
- * - Operates on in-memory fixtures only; no network access.
- */
 import { openArchive } from "../dist/index.js";
-import { makeZipBytes, streamToUint8Array } from "./_helpers.mjs";
+import { isMain, makeZipBytes, streamToUint8Array } from "./_helpers.mjs";
 
 export async function run() {
   const bytes = await makeZipBytes([
@@ -24,7 +13,6 @@ export async function run() {
     if (!report.isSafe) {
       throw new Error("Expected audit to pass in fixture example.");
     }
-    await reader.assertSafe();
 
     const extracted = [];
     for await (const entry of reader.entries()) {
@@ -37,7 +25,6 @@ export async function run() {
     }
 
     const payload = {
-      isSuccessful: true,
       isSafe: report.isSafe,
       extracted,
     };
@@ -48,6 +35,6 @@ export async function run() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   await run();
 }

@@ -1,16 +1,5 @@
-/**
- * Goal: Demonstrate browser-oriented upload inspection using the web entrypoint.
- * Prereqs:
- * - Run from repo root after `npm run build`.
- * Run:
- * - `node examples/inspect-upload-in-browser.mjs`
- * Expected output:
- * - JSON object with `{ isSuccessful: true, format: "zip", entries }`.
- * Safety notes:
- * - Uses in-memory `Blob` input; no network access.
- */
 import { openArchive } from "../dist/web/index.js";
-import { makeZipBytes } from "./_helpers.mjs";
+import { isMain, makeZipBytes } from "./_helpers.mjs";
 
 export async function run() {
   const bytes = await makeZipBytes([
@@ -20,6 +9,11 @@ export async function run() {
   const uploadedFile = new Blob([bytes], { type: "application/zip" });
   const reader = await openArchive(uploadedFile, { safetyProfile: "untrusted" });
   try {
+    const report = await reader.audit();
+    if (!report.isSafe) {
+      throw new Error("Uploaded archive failed its safety audit.");
+    }
+
     const entries = [];
     for await (const entry of reader.entries()) {
       entries.push({
@@ -29,8 +23,8 @@ export async function run() {
     }
 
     const payload = {
-      isSuccessful: true,
       format: reader.format,
+      isSafe: report.isSafe,
       entries,
     };
     console.log(JSON.stringify(payload, null, 2));
@@ -40,6 +34,6 @@ export async function run() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   await run();
 }

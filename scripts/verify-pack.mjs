@@ -8,6 +8,7 @@ const PACKAGE_JSON_PATH = path.join(ROOT_DIR, 'package.json');
 export const PACK_POLICY = Object.freeze({
   allowExact: Object.freeze([
     'LICENSE',
+    'MIGRATION.md',
     'README.md',
     'SPEC.md',
     'package.json',
@@ -26,7 +27,7 @@ export const PACK_POLICY = Object.freeze({
     'tools/'
   ]),
   denySubstrings: Object.freeze(['/fixtures/', '/thirdparty/', '/corpus/', '/mutation/']),
-  requiredExact: Object.freeze(['LICENSE', 'README.md', 'SPEC.md', 'package.json']),
+  requiredExact: Object.freeze(['LICENSE', 'MIGRATION.md', 'README.md', 'SPEC.md', 'package.json']),
   requiredPrefixes: Object.freeze(['dist/'])
 });
 

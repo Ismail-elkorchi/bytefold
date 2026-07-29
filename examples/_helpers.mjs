@@ -1,14 +1,4 @@
-/**
- * Goal: Provide shared in-memory archive helpers for example scripts.
- * Prereqs:
- * - Run from repo root after `npm run build`.
- * Run:
- * - Imported by other example files (`node examples/run-all.mjs`).
- * Expected output:
- * - Helper exports for creating ZIP bytes and collecting writable stream chunks.
- * Safety notes:
- * - Utility module only; no network access and no persistent filesystem writes.
- */
+import { pathToFileURL } from "node:url";
 import { createArchiveWriter } from "../dist/archive/index.js";
 
 const encoder = new TextEncoder();
@@ -48,4 +38,9 @@ export async function makeZipBytes(entries) {
 export async function streamToUint8Array(stream) {
   const response = new Response(stream);
   return new Uint8Array(await response.arrayBuffer());
+}
+
+export function isMain(moduleUrl) {
+  const script = process.argv[1];
+  return script !== undefined && moduleUrl === pathToFileURL(script).href;
 }

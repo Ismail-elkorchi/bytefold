@@ -1,17 +1,6 @@
-/**
- * Goal: Show how safety profiles and explicit limits change archive audit outcomes.
- * Prereqs:
- * - Run from repo root after `npm run build`.
- * Run:
- * - `node examples/configure-safety-and-limits.mjs`
- * Expected output:
- * - JSON object with `{ isSuccessful: true, compatibleIsSafe, strictFailureCode }`.
- * Safety notes:
- * - Uses in-memory fixtures only; no filesystem or network access.
- */
 import { ArchiveError, openArchive } from "../dist/index.js";
 import { ZipError } from "../dist/zip/index.js";
-import { makeZipBytes } from "./_helpers.mjs";
+import { isMain, makeZipBytes } from "./_helpers.mjs";
 
 export async function run() {
   const bytes = await makeZipBytes([
@@ -25,7 +14,6 @@ export async function run() {
     const { strictFailureCode, strictFailureMessage } = await captureStrictFailure(bytes);
 
     const payload = {
-      isSuccessful: true,
       compatibleIsSafe: compatReport.isSafe,
       strictFailureCode,
       strictFailureMessage,
@@ -37,7 +25,7 @@ export async function run() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   await run();
 }
 

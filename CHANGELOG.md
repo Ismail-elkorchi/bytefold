@@ -2,53 +2,34 @@
 
 ## Unreleased
 
-### Breaking changes
-
-- Replace the separate archive/ZIP/compression profile types with one `SafetyProfile` union: `"compatible" | "strict" | "untrusted"`.
-- Rename reader option `profile` to `safetyProfile`, replace `"compat"` with `"compatible"` and `"agent"` with `"untrusted"`, and remove `isStrict`.
-- Select safety once when opening or constructing a reader. `audit()`, `assertSafe()`, entry-open, and extraction options no longer accept a second safety-profile or strictness override.
-- Simplify public report types:
-  - audit `ok` becomes `isSafe`;
-  - normalization `ok` becomes `isSuccessful`;
-  - summary fields use explicit names such as `entryCount`, `warningCount`, `errorCount`, and `outputEntryCount`;
-  - compression capabilities use `canCompress`, `canDecompress`, and `limitations`.
-- Remove the separately versioned JSON Schema contract: reports and error JSON no longer include `schemaVersion`, `BYTEFOLD_REPORT_SCHEMA_VERSION` and `BytefoldReportSchemaVersion` are removed, and schema files are no longer published.
-- Remove the error JSON `hint` field because it duplicated `message`; error JSON remains available through `toJSON()` with `message` and `context`.
-- Reports are plain JSON-safe objects without report-specific `toJSON()` methods.
-- Remove `ArchiveEntry.raw`, untyped ZIP/TAR option bags, and test-only runtime exports for inspecting resource defaults.
-- `CompressionMethod` is now `number` for registered codecs; `BuiltInCompressionMethod` names the built-in `0 | 8 | 9 | 93` set.
-- `createCompressor()` and `createDecompressor()` now return their real `ReadableWritablePair<Uint8Array, Uint8Array>` shape instead of claiming the returned plain pair is a `TransformStream`.
-- Replace the shared `CompressionOptions` type with direction-specific `CompressorOptions` and `DecompressorOptions`; decompressor `limits` is narrowed to the relevant `DecompressionLimits` fields.
-- Replace XZ-specific buffer/output ceiling codes with the shared `COMPRESSION_RESOURCE_LIMIT` code. Invalid transform options now fail with `COMPRESSION_INVALID_OPTIONS`, while corrupt native-backend input fails with `COMPRESSION_BAD_DATA`.
-- Keep root and runtime entrypoints as high-level façades. Import ZIP and TAR classes, errors, codec registration, and format-specific types from `/zip`, `/node/zip`, or `/tar`.
-- Require `ArchiveReader.close()` on every unified reader. Single-file compressed readers no longer expose a `normalizeToWritable` method that can only throw; the optional method now represents a real normalization capability.
-- Restrict `createArchiveWriter()` to actual archive/container formats in `ArchiveWriterFormat`, require an explicit entry source, and select façade-owned writer/per-entry option types from the literal output format. Unified writer options are flat; advanced encryption and progress controls remain on `/zip`. Use `createCompressor()` for raw gzip, Brotli, or Zstandard output; read-only bzip2 and XZ formats are likewise excluded from the writer type.
-- Remove the static `@ismail-elkorchi/bytefold/support` entrypoint and its `runtimeSupport()`/`supportMatrix` exports. Use `getCompressionCapabilities()` for current-runtime compression capabilities and `SPEC.md` for the documented compatibility contract.
-
-Migration: choose one `safetyProfile` when creating the reader, replace old report and capability field names with their new names, stop reading `schemaVersion`, consume `message` instead of error `hint`, use the typed `zip`/`tar` reader option fields, and replace `CompressionOptions` annotations with `CompressorOptions` or `DecompressorOptions`. Import format-specific APIs from their package subpaths, always close unified readers, check `normalizeToWritable` before calling it, flatten unified writer options (`{ zip: { defaultMethod } }` becomes `{ defaultMethod }`, and similarly for TAR), pass an explicit empty byte source for metadata-only writer entries, and replace `createArchiveWriter("gz" | "br" | "zst", ...)` with `createCompressor({ algorithm })`. Use `maxOutputBytes` or `limits.maxTotalDecompressedBytes` for direct decompression instead of the archive-level `maxTotalUncompressedBytes` field. Handle all decompression ceilings through `COMPRESSION_RESOURCE_LIMIT`. TypeScript consumers should use the exported report/error types as the structural contract; consumers that previously loaded the published schemas must validate their own application boundary if runtime validation is required. No compatibility aliases are provided during the 0.x alpha.
-
 ### Changed
 
-- require explicit `url.allowHttp` opt-in for insecure `http:` archive URLs in Node, Bun, and Deno adapters; web remains HTTPS-only.
-- remove repository manifests, generated context indexes, historical changelog guards, documentation score gates, exact declaration/fixture hashes, dead entrypoint wrappers, and duplicate policy/reference files.
-- simplify `npm run check` to avoid repeated builds while retaining Node, Deno, Bun, JSR, web-bundle, and packed-package verification.
-- consolidate CI, browser, security, and release workflows around maintained user-facing checks.
-- simplify contributor instructions and issue templates so they ask for user evidence rather than repository-internal paperwork.
-- remove Dependabot configuration and refresh development dependencies and GitHub Actions to their latest releases.
-- enable stricter TypeScript checks for unused declarations, side-effect imports, isolated modules/declarations, and full dependency declaration checking.
-- type JSON values, issue-code unions, and built-in compression methods explicitly.
-- remove the duplicate JSON Schema files, custom test validator, schema packaging policy, and schema-only assertions; retain focused exact-shape and JSON-safety tests.
-- clean library and test output directories before compilation so deleted sources cannot survive as stale package artifacts.
-- remove unnecessary stream, serializer, error, and test-hook casts plus dead fields and XZ debug instrumentation.
-- validate gzip fixed headers before backend decode; harden fragmented Deflate64 dynamic trees and reject trailing compressed payload bytes.
-- reject non-canonical XZ VLIs, reserved LZMA2 dictionary bits, and invalid range-coder termination; treat SHA-256 checks as fully verified in archive compatibility notes.
-- enforce XZ index record and byte ceilings inside the streaming decoder as well as archive preflight.
-- harden bzip2 Huffman/run decoding, preflight expanded block output before allocation, and report bzip2 limits as resource failures.
-- validate public compression tuning and limit values, preserve abort errors, normalize backend corruption errors, and compute ratios without floating-point overflow.
-- decode concatenated Zstandard frames and skip skippable frames instead of silently stopping after the first native-backend frame.
-- remove the Deno-specific Brotli/Zstandard blacklist; current Deno support is discovered and exercised through the same constructor capability probes as other Web Compression Streams runtimes.
-- split archive and compression façades from their opening, writing, capability, and transform services; centralize seekable ZIP transport policy shared by Node, Deno, and Bun.
-- replace private `__preflight` and `__zipReader` fields cast onto public archive options with an explicit internal opening context.
+- Simplified the public reader, writer, report, error, safety-profile, and
+  compression contracts. See [MIGRATION.md](MIGRATION.md) for replacements.
+- Kept root and runtime entrypoints focused on high-level operations; advanced
+  ZIP and TAR APIs now live only on their format subpaths.
+- Archive and compression façades now delegate to separate contracts,
+  orchestration, capability, and runtime transport modules.
+- Runtime codec availability is discovered from the current environment instead
+  of a hardcoded support table.
+- Insecure HTTP archive URLs now require `url.allowHttp` in Node, Deno, and Bun.
+
+### Fixed
+
+- Hardened malformed gzip, bzip2, Deflate64, XZ, and Zstandard input handling.
+- Enforced decompression, dictionary, buffered-input, XZ index, and bzip2 block
+  limits consistently through typed resource errors.
+- Preserved abort errors and normalized native-backend corruption errors.
+- Decoded concatenated gzip, bzip2, XZ, and Zstandard streams completely,
+  including Zstandard skippable frames.
+
+### Removed
+
+- Removed the runtime JSON Schema/report-version layer and duplicated serializer
+  fields.
+- Removed misleading reader and writer capabilities, untyped option bags,
+  private state hidden in public options, and test-only runtime exports.
+- Removed the static `@ismail-elkorchi/bytefold/support` entrypoint.
 
 ## 0.8.1
 
@@ -162,17 +143,10 @@ Migration: choose one `safetyProfile` when creating the reader, replace old repo
 
 ## 0.4.0
 
-### Breaking changes
+### Changed
 
-Error JSON `context` no longer duplicates top-level keys. The serializer now blocks these keys in `context`:
-
-- `schemaVersion`
-- `name`
-- `code`
-- `message`
-- `hint`
-- `context`
-- optional top-level keys when present (`entryName`, `method`, `offset`, `algorithm`)
+- Error JSON `context` no longer duplicates top-level keys. See the
+  [0.4.0 migration notes](MIGRATION.md#040).
 
 ### Added
 
@@ -186,20 +160,7 @@ Error JSON `context` no longer duplicates top-level keys. The serializer now blo
 
 ## 0.3.0
 
-### Breaking changes
+### Changed
 
-Public option fields were renamed to truth-conditional forms to reduce caller errors.
-
-| Old field | New field |
-| --- | --- |
-| `strict` | `isStrict` |
-| `storeEntries` | `shouldStoreEntries` |
-| `deterministic` | `isDeterministic` |
-| `forceZip64` | `shouldForceZip64` |
-| `allowSymlinks` | `shouldAllowSymlinks` |
-| `preserveComments` | `shouldPreserveComments` |
-| `preserveTrailingBytes` | `shouldPreserveTrailingBytes` |
-| `http.snapshot` | `http.snapshotPolicy` |
-| `seekable` | `sinkSeekabilityPolicy` |
-
-No runtime behavior changed beyond interpreting the renamed option fields.
+- Public option fields were renamed to truth-conditional forms. See the
+  [0.3.0 migration notes](MIGRATION.md#030).

@@ -8,13 +8,13 @@
   "publish": {
     "include": [
       "LICENSE",
+      "MIGRATION.md",
       "README.md",
       "CHANGELOG.md",
       "SECURITY.md",
       "SPEC.md",
       "ARCHITECTURE.md",
       "CONTRIBUTING.md",
-      "SUPPORT.md",
       "mod.ts",
       "src/**",
       "jsr.json",
