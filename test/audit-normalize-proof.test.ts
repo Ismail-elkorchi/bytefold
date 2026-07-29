@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { ArchiveError, createArchiveWriter, openArchive, type ArchiveOpenOptions } from '@ismail-elkorchi/bytefold';
-import { validateSchema, type JsonSchema } from './schema-validator.js';
+import {
+  ArchiveError,
+  createArchiveWriter,
+  openArchive,
+  type ArchiveNormalizeReport,
+  type ArchiveOpenOptions
+} from '@ismail-elkorchi/bytefold';
 
 const encoder = new TextEncoder();
 
@@ -14,15 +19,15 @@ test('audit + normalize roundtrip for zip', async () => {
 
   const reader = await openArchive(zipBytes);
   const originalEntries = await collectEntries(reader);
-  const audit = await reader.audit({ profile: 'agent' });
-  assert.equal(audit.ok, true);
+  const audit = await reader.audit();
+  assert.equal(audit.isSafe, true);
 
   const { bytes: normalizedBytes, report } = await normalizeArchive(reader);
-  assert.equal(report.ok, true);
+  assert.equal(report.isSuccessful, true);
   const normalized = await openArchive(normalizedBytes);
   assert.equal(normalized.format, 'zip');
-  const normalizedAudit = await normalized.audit({ profile: 'agent' });
-  assert.equal(normalizedAudit.ok, true);
+  const normalizedAudit = await normalized.audit();
+  assert.equal(normalizedAudit.isSafe, true);
   const normalizedEntries = await collectEntries(normalized);
   assert.deepEqual(normalizedEntries, originalEntries);
 });
@@ -35,15 +40,15 @@ test('audit + normalize roundtrip for tar', async () => {
 
   const reader = await openArchive(tarBytes);
   const originalEntries = await collectEntries(reader);
-  const audit = await reader.audit({ profile: 'agent' });
-  assert.equal(audit.ok, true);
+  const audit = await reader.audit();
+  assert.equal(audit.isSafe, true);
 
   const { bytes: normalizedBytes, report } = await normalizeArchive(reader);
-  assert.equal(report.ok, true);
+  assert.equal(report.isSuccessful, true);
   const normalized = await openArchive(normalizedBytes);
   assert.equal(normalized.format, 'tar');
-  const normalizedAudit = await normalized.audit({ profile: 'agent' });
-  assert.equal(normalizedAudit.ok, true);
+  const normalizedAudit = await normalized.audit();
+  assert.equal(normalizedAudit.isSafe, true);
   const normalizedEntries = await collectEntries(normalized);
   assert.deepEqual(normalizedEntries, originalEntries);
 });
@@ -66,22 +71,21 @@ test('audit + normalize roundtrip for compressed tar formats', async () => {
   for (const entry of cases) {
     const reader = await openArchive(entry.bytes, entry.options);
     const originalEntries = await collectEntries(reader);
-    const audit = await reader.audit({ profile: 'agent' });
-    assert.equal(audit.ok, true, `${entry.name} audit failed`);
+    const audit = await reader.audit();
+    assert.equal(audit.isSafe, true, `${entry.name} audit failed`);
 
     const { bytes: normalizedBytes, report } = await normalizeArchive(reader);
-    assert.equal(report.ok, true, `${entry.name} normalize failed`);
+    assert.equal(report.isSuccessful, true, `${entry.name} normalize failed`);
     const normalized = await openArchive(normalizedBytes);
     assert.equal(normalized.format, 'tar');
-    const normalizedAudit = await normalized.audit({ profile: 'agent' });
-    assert.equal(normalizedAudit.ok, true, `${entry.name} normalized audit failed`);
+    const normalizedAudit = await normalized.audit();
+    assert.equal(normalizedAudit.isSafe, true, `${entry.name} normalized audit failed`);
     const normalizedEntries = await collectEntries(normalized);
     assert.deepEqual(normalizedEntries, originalEntries, `${entry.name} normalize roundtrip mismatch`);
   }
 });
 
 test('single-file formats audit and normalize unsupported', async () => {
-  const errorSchema = (await loadSchema('error.schema.json')) as JsonSchema;
   const expectedHello = new TextDecoder().decode(await readFile(new URL('../test/fixtures/expected/hello.txt', import.meta.url)));
   const cases: Array<{ name: string; bytes: Uint8Array; options?: ArchiveOpenOptions; expected: string }> = [
     { name: 'gz', bytes: await readFixture('hello.txt.gz'), options: { filename: 'hello.txt.gz' }, expected: expectedHello },
@@ -98,15 +102,15 @@ test('single-file formats audit and normalize unsupported', async () => {
 
   for (const entry of cases) {
     const reader = await openArchive(entry.bytes, entry.options);
-    const audit = await reader.audit({ profile: 'agent' });
-    assert.equal(audit.ok, true, `${entry.name} audit failed`);
+    const audit = await reader.audit();
+    assert.equal(audit.isSafe, true, `${entry.name} audit failed`);
     const entries = await collectEntries(reader);
     const values = Object.values(entries);
     assert.equal(values.length, 1);
     const text = new TextDecoder().decode(values[0]!);
     assert.equal(text, entry.expected);
 
-    await assertNormalizeUnsupported(reader, errorSchema);
+    await assertNormalizeUnsupported(reader);
   }
 });
 
@@ -156,8 +160,11 @@ async function buildArchive(
 }
 
 async function normalizeArchive(reader: {
-  normalizeToWritable?: (writable: WritableStream<Uint8Array>, options?: { isDeterministic?: boolean }) => Promise<unknown>;
-}): Promise<{ report: { ok: boolean }; bytes: Uint8Array }> {
+  normalizeToWritable?: (
+    writable: WritableStream<Uint8Array>,
+    options?: { isDeterministic?: boolean }
+  ) => Promise<ArchiveNormalizeReport>;
+}): Promise<{ report: ArchiveNormalizeReport; bytes: Uint8Array }> {
   const normalizeToWritable = reader.normalizeToWritable?.bind(reader);
   if (!normalizeToWritable) throw new Error('normalizeToWritable missing');
   const chunks: Uint8Array[] = [];
@@ -166,7 +173,7 @@ async function normalizeArchive(reader: {
       chunks.push(chunk);
     }
   });
-  const report = (await normalizeToWritable(writable, { isDeterministic: true })) as { ok: boolean };
+  const report = await normalizeToWritable(writable, { isDeterministic: true });
   return { report, bytes: concatChunks(chunks) };
 }
 
@@ -181,8 +188,8 @@ async function assertNormalizeRoundtrip(bytes: Uint8Array): Promise<void> {
   const originalEntries = await collectEntries(reader);
   const { bytes: normalizedBytes } = await normalizeArchive(reader);
   const normalized = await openArchive(normalizedBytes);
-  const audit = await normalized.audit({ profile: 'agent' });
-  assert.equal(audit.ok, true);
+  const audit = await normalized.audit();
+  assert.equal(audit.isSafe, true);
   const normalizedEntries = await collectEntries(normalized);
   assert.deepEqual(normalizedEntries, originalEntries);
 }
@@ -229,28 +236,20 @@ async function readFixture(name: string): Promise<Uint8Array> {
   return new Uint8Array(await readFile(new URL(`../test/fixtures/${name}`, import.meta.url)));
 }
 
-async function loadSchema(name: string): Promise<unknown> {
-  const text = await readFile(new URL(`../schemas/${name}`, import.meta.url), 'utf8');
-  return JSON.parse(text) as unknown;
-}
-
 async function assertNormalizeUnsupported(
-  reader: { normalizeToWritable?: (writable: WritableStream<Uint8Array>) => Promise<unknown> },
-  schema: JsonSchema
+  reader: { normalizeToWritable?: (writable: WritableStream<Uint8Array>) => Promise<unknown> }
 ): Promise<void> {
   const normalizeToWritable = reader.normalizeToWritable?.bind(reader);
-  assert.ok(normalizeToWritable);
+  if (!normalizeToWritable) throw new Error('normalizeToWritable missing');
   let error: unknown;
   try {
-    await normalizeToWritable!(new WritableStream<Uint8Array>({ write() {} }));
+    await normalizeToWritable(new WritableStream<Uint8Array>({ write() {} }));
   } catch (err) {
     error = err;
   }
   assert.ok(error instanceof ArchiveError);
   assert.equal(error.code, 'ARCHIVE_UNSUPPORTED_FEATURE');
   const json = error.toJSON();
-  const result = validateSchema(schema, json);
-  assert.equal(result.ok, true);
-  assert.ok(json.hint);
+  assert.ok(json.message);
   assert.ok(json.context);
 }

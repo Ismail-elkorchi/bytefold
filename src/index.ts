@@ -15,14 +15,19 @@ export type {
   ArchiveFormat,
   ArchiveInputKind,
   ArchiveIssue,
+  ArchiveIssueCode,
   ArchiveIssueSeverity,
   ArchiveLimits,
   ArchiveNormalizeReport,
   ArchiveOpenOptions,
-  ArchiveProfile
+  ArchiveTarOpenOptions,
+  ArchiveZipOpenOptions,
+  SafetyProfile
 } from './archive/types.js';
 /** Resource-limit policy type shared across profiles. */
 export type { ResourceLimits } from './limits.js';
+/** Recursive JSON value types used by issue details and serialized contracts. */
+export type { JsonObject, JsonPrimitive, JsonValue } from './json.js';
 
 /** ZIP reader/writer APIs and ZIP-domain types. */
 export * from './zip/index.js';
@@ -30,5 +35,3 @@ export * from './zip/index.js';
 export * from './tar/index.js';
 /** Compression capability and stream-transform APIs. */
 export * from './compress/index.js';
-/** Stable report schema version constant. */
-export { BYTEFOLD_REPORT_SCHEMA_VERSION } from './reportSchema.js';

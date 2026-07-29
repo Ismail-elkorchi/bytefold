@@ -3,12 +3,12 @@
 This reference summarizes common option groups. For exhaustive detail, use
 `SPEC.md`.
 
-## Profiles
+## Safety profiles
 
-- `compat`: keep interoperability highest and surface more conditions as
+- `compatible`: keep interoperability highest and surface more conditions as
   warnings.
 - `strict`: safer default for trusted automation and CI pipelines.
-- `agent`: strongest default posture for untrusted, user-supplied, or
+- `untrusted`: strongest default posture for untrusted, user-supplied, or
   internet-facing archives.
 
 Profiles set defaults. They do not replace explicit `limits` when a workflow
@@ -16,9 +16,8 @@ needs hard ceilings.
 
 ## Reader options
 
-- `profile`: `compat | strict | agent`
+- `safetyProfile`: `compatible | strict | untrusted`
 - `limits`: `maxEntries`, `maxUncompressedEntryBytes`, `maxTotalUncompressedBytes`, `maxTotalDecompressedBytes`, `maxInputBytes`, `maxCompressionRatio`, `maxDictionaryBytes`, `maxXzDictionaryBytes`, `maxXzBufferedBytes`, `maxXzIndexRecords`, `maxXzIndexBytes`, `maxXzPreflightBlockHeaders`, `maxZipCentralDirectoryBytes`, `maxZipCommentBytes`, `maxZipEocdSearchBytes`, `maxBzip2BlockSize`
-- `isStrict`: explicit strict-mode override (applies after profile defaults)
 - `format`: explicit format hint for `openArchive(input, { format })`
 - `filename`: filename hint used by `format: "auto"` detection
 - `inputKind`: optional hint for source kind (`bytes | stream | file | url | blob`) in adapters that support it
@@ -31,7 +30,7 @@ needs hard ceilings.
 
 ### Reader options that matter first
 
-- `profile`: start here before fine-tuning limits.
+- `safetyProfile`: start here before fine-tuning limits.
 - `limits.maxUncompressedEntryBytes`: bound a single large extracted file.
 - `limits.maxTotalUncompressedBytes`: bound total archive payload size.
 - `limits.maxInputBytes`: bound source bytes read from local/network inputs.

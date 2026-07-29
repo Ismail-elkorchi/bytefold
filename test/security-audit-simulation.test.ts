@@ -83,10 +83,10 @@ test('security simulation: web adapter URL input rejects non-https schemes', asy
 async function assertTraversalIssue(format: ArchiveFormat, entryName: string): Promise<void> {
   const bytes = await writeArchiveWithSingleEntry(format, entryName);
   const reader = await openArchiveNode(bytes);
-  const report = await reader.audit({ profile: 'agent' });
+  const report = await reader.audit();
   const expectedIssueCode = format === 'zip' ? 'ZIP_PATH_TRAVERSAL' : 'TAR_PATH_TRAVERSAL';
 
-  assert.equal(report.ok, false, `expected traversal audit failure for ${format}:${entryName}`);
+  assert.equal(report.isSafe, false, `expected traversal audit failure for ${format}:${entryName}`);
   assert.ok(
     report.issues.some((issue) => issue.code === expectedIssueCode),
     `missing ${expectedIssueCode} for ${format}:${entryName}`
@@ -94,7 +94,7 @@ async function assertTraversalIssue(format: ArchiveFormat, entryName: string): P
 
   await assert.rejects(
     async () => {
-      await reader.assertSafe({ profile: 'agent' });
+      await reader.assertSafe();
     },
     (error: unknown) => {
       if (format === 'zip') {

@@ -22,11 +22,11 @@ import { readFile } from "node:fs/promises";
 import { openArchive } from "@ismail-elkorchi/bytefold";
 
 const input = await readFile("./archive.zip");
-const reader = await openArchive(input, { profile: "agent" });
-const report = await reader.audit({ profile: "agent" });
-if (!report.ok) throw new Error("archive audit failed");
+const reader = await openArchive(input, { safetyProfile: "untrusted" });
+const report = await reader.audit();
+if (!report.isSafe) throw new Error("archive audit failed");
 
-await reader.assertSafe({ profile: "agent" });
+await reader.assertSafe();
 for await (const entry of reader.entries()) {
   if (entry.isDirectory || entry.isSymlink) continue;
   const data = await new Response(await entry.open()).arrayBuffer();

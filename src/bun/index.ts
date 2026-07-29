@@ -15,7 +15,7 @@ import { ZipWriter } from '../writer/ZipWriter.js';
 import { TarReader } from '../tar/TarReader.js';
 import { TarWriter } from '../tar/TarWriter.js';
 import { readResponseBytes, resolveInputMaxBytes } from '../streams/response.js';
-import type { ZipProfile, ZipReaderOptions } from '../types.js';
+import type { ZipReaderOptions } from '../types.js';
 
 type BunFile = { arrayBuffer: () => Promise<ArrayBuffer>; size?: number; slice?: (start: number, end?: number) => BunFile };
 type BunApi = {
@@ -37,7 +37,7 @@ export type {
   ArchiveLimits,
   ArchiveNormalizeReport,
   ArchiveOpenOptions,
-  ArchiveProfile
+  SafetyProfile
 } from '../archive/types.js';
 /** Unified archive reader/writer types. */
 export type { ArchiveReader, ArchiveWriter } from '../archive/index.js';
@@ -66,9 +66,9 @@ type XzPreflightInfo = {
   requiredDictionaryBytes?: number;
   requiredIndexRecords?: number;
   requiredIndexBytes?: number;
-  preflightComplete?: boolean;
-  preflightBlockHeaders?: number;
-  preflightBlockLimit?: number;
+  isComplete?: boolean;
+  requiredBlockHeaderCount?: number;
+  blockHeaderLimit?: number;
 };
 
 type ZipDetectionInfo = {
@@ -286,9 +286,8 @@ function buildZipDetection(
 }
 
 function resolveZipStrict(options?: ArchiveOpenOptions): boolean {
-  const profile = options?.profile ?? 'strict';
-  const strictDefault = profile === 'compat' ? false : true;
-  return options?.isStrict ?? strictDefault;
+  const safetyProfile = options?.safetyProfile ?? 'strict';
+  return safetyProfile !== 'compatible';
 }
 
 function resolveZipHttpOptions(
@@ -300,7 +299,7 @@ function resolveZipHttpOptions(
   signal?: AbortSignal;
   snapshotPolicy?: 'require-strong-etag' | 'best-effort';
 } {
-  const zipOptions = options?.zip as ZipReaderOptions | undefined;
+  const zipOptions = options?.zip;
   const http = zipOptions?.http;
   const httpOptions: {
     headers?: Record<string, string>;
@@ -323,9 +322,8 @@ function resolveZipHttpOptions(
 
 function buildZipReaderOptions(options?: ArchiveOpenOptions): ZipReaderOptions {
   const zipOptions: ZipReaderOptions = { ...(options?.zip ?? {}) };
-  const profile = options?.profile;
-  if (profile !== undefined) zipOptions.profile = profile as ZipProfile;
-  if (options?.isStrict !== undefined) zipOptions.isStrict = options.isStrict;
+  const safetyProfile = options?.safetyProfile;
+  if (safetyProfile !== undefined) zipOptions.safetyProfile = safetyProfile;
   if (options?.limits !== undefined) zipOptions.limits = options.limits;
   if (options?.password !== undefined) zipOptions.password = options.password;
   return zipOptions;
@@ -334,7 +332,7 @@ function buildZipReaderOptions(options?: ArchiveOpenOptions): ZipReaderOptions {
 function resolveArchiveHttpSnapshotPolicy(
   options?: ArchiveOpenOptions
 ): 'require-strong-etag' | 'best-effort' | undefined {
-  const zipOptions = options?.zip as ZipReaderOptions | undefined;
+  const zipOptions = options?.zip;
   return zipOptions?.http?.snapshotPolicy;
 }
 
@@ -345,7 +343,7 @@ async function openZipFromRandomAccess(
   filename?: string
 ): Promise<ArchiveReader> {
   try {
-    const limits = resolveZipPreflightLimits(options?.limits, options?.profile);
+    const limits = resolveZipPreflightLimits(options?.limits, options?.safetyProfile);
     await preflightZip(reader, {
       strict: resolveZipStrict(options),
       limits,
@@ -372,8 +370,8 @@ async function preflightSeekableXzHttp(
   options?: ArchiveOpenOptions
 ): Promise<XzPreflightInfo | undefined> {
   if (!shouldPreflightXz(options?.format, filename)) return undefined;
-  const limits = resolveXzPreflightLimits(options?.limits, options?.profile);
-  const dictionaryLimit = resolveXzDictionaryLimit(options?.limits, options?.profile);
+  const limits = resolveXzPreflightLimits(options?.limits, options?.safetyProfile);
+  const dictionaryLimit = resolveXzDictionaryLimit(options?.limits, options?.safetyProfile);
   const snapshotPolicy = resolveArchiveHttpSnapshotPolicy(options);
   const reader = new HttpRandomAccess(url, {
     cache: { blockSize: 32 * 1024, maxBlocks: 4 },
@@ -389,7 +387,7 @@ async function preflightSeekableXzHttp(
       maxPreflightBlockHeaders: limits.maxPreflightBlockHeaders,
       ...(options?.signal ? { signal: options.signal } : {})
     });
-    if (result && !result.ok) {
+    if (result && !result.isWithinLimits) {
       throw buildXzPreflightError(result, limits, dictionaryLimit);
     }
     if (!result) return undefined;
@@ -409,8 +407,8 @@ async function preflightSeekableXzFile(
   options?: ArchiveOpenOptions
 ): Promise<XzPreflightInfo | undefined> {
   if (!shouldPreflightXz(options?.format, filename)) return undefined;
-  const limits = resolveXzPreflightLimits(options?.limits, options?.profile);
-  const dictionaryLimit = resolveXzDictionaryLimit(options?.limits, options?.profile);
+  const limits = resolveXzPreflightLimits(options?.limits, options?.safetyProfile);
+  const dictionaryLimit = resolveXzDictionaryLimit(options?.limits, options?.safetyProfile);
   const reader = await BunFileRandomAccess.fromPath(path);
   try {
     const size = await reader.size(options?.signal);
@@ -421,7 +419,7 @@ async function preflightSeekableXzFile(
       maxPreflightBlockHeaders: limits.maxPreflightBlockHeaders,
       ...(options?.signal ? { signal: options.signal } : {})
     });
-    if (result && !result.ok) {
+    if (result && !result.isWithinLimits) {
       throw buildXzPreflightError(result, limits, dictionaryLimit);
     }
     if (!result) return undefined;
@@ -435,9 +433,9 @@ function buildXzPreflightInfo(result: {
   requiredDictionaryBytes?: number;
   requiredIndexRecords?: number;
   requiredIndexBytes?: number;
-  preflightComplete?: boolean;
-  preflightBlockHeaders?: number;
-  preflightBlockLimit?: number;
+  isComplete?: boolean;
+  requiredBlockHeaderCount?: number;
+  blockHeaderLimit?: number;
 }): XzPreflightInfo {
   const info: XzPreflightInfo = { algorithm: 'xz' };
   if (result.requiredDictionaryBytes !== undefined) {
@@ -449,14 +447,14 @@ function buildXzPreflightInfo(result: {
   if (result.requiredIndexBytes !== undefined) {
     info.requiredIndexBytes = result.requiredIndexBytes;
   }
-  if (result.preflightComplete !== undefined) {
-    info.preflightComplete = result.preflightComplete;
+  if (result.isComplete !== undefined) {
+    info.isComplete = result.isComplete;
   }
-  if (result.preflightBlockHeaders !== undefined) {
-    info.preflightBlockHeaders = result.preflightBlockHeaders;
+  if (result.requiredBlockHeaderCount !== undefined) {
+    info.requiredBlockHeaderCount = result.requiredBlockHeaderCount;
   }
-  if (result.preflightBlockLimit !== undefined) {
-    info.preflightBlockLimit = result.preflightBlockLimit;
+  if (result.blockHeaderLimit !== undefined) {
+    info.blockHeaderLimit = result.blockHeaderLimit;
   }
   return info;
 }

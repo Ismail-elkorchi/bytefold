@@ -1,4 +1,4 @@
-import { ZipError, ZipWarning } from '../errors.js';
+import { ZipError, type ZipWarning } from '../errors.js';
 import { parseExtraFields } from '../extraFields.js';
 import { createCrcTransform } from '../streams/crcTransform.js';
 import { createLimitTransform, type LimitTotals } from '../streams/limits.js';

@@ -1,17 +1,22 @@
 import type { ResourceLimits } from './limits.js';
+import type { JsonObject } from './json.js';
+import type { SafetyProfile } from './safety.js';
+import type { ZipErrorCode, ZipWarningCode } from './errors.js';
 export type { ResourceLimits } from './limits.js';
+export type { SafetyProfile } from './safety.js';
+export type { ZipWarning, ZipWarningCode } from './errors.js';
 
-/** ZIP compression method identifiers. */
-export type CompressionMethod = 0 | 8 | 9 | 93 | (number & {});
+/** Compression methods supported without registering a custom codec. */
+export type BuiltInCompressionMethod = 0 | 8 | 9 | 93;
+
+/** ZIP compression method identifier, including methods supplied by registered codecs. */
+export type CompressionMethod = number;
 
 /** ZIP encryption configuration for reading/writing. */
 export type ZipEncryption =
   | { type: 'none' }
   | { type: 'zipcrypto'; password: string }
   | { type: 'aes'; password: string; strength?: 128 | 192 | 256; vendorVersion?: 1 | 2 };
-
-/** Safety profile for ZIP operations. */
-export type ZipProfile = 'compat' | 'strict' | 'agent';
 
 /** Progress event emitted by ZIP operations. */
 export type ZipProgressEvent = {
@@ -42,10 +47,25 @@ export type ZipProgressOptions = {
 /** Severity level for ZIP issues. */
 export type ZipIssueSeverity = 'info' | 'warning' | 'error';
 
+/** Stable machine codes emitted by ZIP audit and normalization reports. */
+export type ZipIssueCode =
+  | ZipErrorCode
+  | ZipWarningCode
+  | 'ZIP_AUDIT_ERROR'
+  | 'ZIP_CASE_COLLISION'
+  | 'ZIP_DUPLICATE_ENTRY'
+  | 'ZIP_HEADER_MISMATCH'
+  | 'ZIP_NORMALIZED_NAME'
+  | 'ZIP_OUT_OF_RANGE'
+  | 'ZIP_OVERLAPPING_ENTRIES'
+  | 'ZIP_SYMLINK_PRESENT'
+  | 'ZIP_TRAILING_BYTES'
+  | 'ZIP_UNICODE_COLLISION';
+
 /** A single issue found during audit or normalize. */
 export type ZipIssue = {
   /** Stable machine code for policy filtering. */
-  code: string;
+  code: ZipIssueCode;
   /** Severity for machine/human reporting. */
   severity: ZipIssueSeverity;
   /** Human-readable description of the issue. */
@@ -55,34 +75,30 @@ export type ZipIssue = {
   /** Byte offset when parser metadata is available. */
   offset?: string;
   /** Additional structured context for automation. */
-  details?: Record<string, unknown>;
+  details?: JsonObject;
 };
 
 /** Audit report for a ZIP archive. */
 export type ZipAuditReport = {
-  /** Stable schema version for JSON consumers. */
-  schemaVersion: string;
-  /** True when no error-severity issues are present. */
-  ok: boolean;
+  /** Whether the archive satisfies the reader's safety profile. */
+  isSafe: boolean;
   /** Aggregate entry/error counters for dashboards and policy decisions. */
   summary: {
     /** Number of entries found in central directory traversal. */
-    entries: number;
+    entryCount: number;
     /** Number of entries using ZIP encryption metadata. */
-    encryptedEntries: number;
+    encryptedEntryCount: number;
     /** Entries requiring unsupported features/codecs. */
-    unsupportedEntries: number;
+    unsupportedEntryCount: number;
     /** Warning issue count. */
-    warnings: number;
+    warningCount: number;
     /** Error issue count. */
-    errors: number;
+    errorCount: number;
     /** Bytes trailing the canonical ZIP payload, when present. */
-    trailingBytes?: number;
+    trailingByteCount?: number;
   };
   /** Full issue list with stable machine codes. */
   issues: ZipIssue[];
-  /** JSON-safe serializer used by report schema tests. */
-  toJSON?: () => unknown;
 };
 
 /** ZIP entry metadata exposed by ZipReader. */
@@ -123,25 +139,13 @@ export type ZipEntry = {
   zip64: boolean;
 };
 
-/** Non-fatal warning produced while parsing ZIP structures. */
-export type ZipWarning = {
-  /** Stable machine-readable warning code. */
-  code: string;
-  /** Human-readable warning summary. */
-  message: string;
-  /** Entry name tied to the warning when it applies to one member. */
-  entryName?: string;
-};
-
 /** Limits used when reading or extracting ZIP archives. */
 export type ZipLimits = ResourceLimits;
 
 /** Options for creating ZipReader instances. */
 export type ZipReaderOptions = {
-  /** Safety profile controlling strict defaults. */
-  profile?: ZipProfile;
-  /** Explicit strict-mode override. */
-  isStrict?: boolean;
+  /** Safety preset controlling validation and default resource limits. */
+  safetyProfile?: SafetyProfile;
   /** Retain parsed entries in memory for repeated access. */
   shouldStoreEntries?: boolean;
   /** Resource ceilings for read/decompress/extract paths. */
@@ -165,8 +169,6 @@ export type ZipReaderOptions = {
 
 /** Options for opening ZIP entries. */
 export type ZipReaderOpenOptions = ZipProgressOptions & {
-  /** Explicit strict-mode override. */
-  isStrict?: boolean;
   /** Password override for this open call. */
   password?: string;
   /** Abort signal for the open stream pipeline. */
@@ -175,8 +177,6 @@ export type ZipReaderOpenOptions = ZipProgressOptions & {
 
 /** Options for extracting ZIP entries. */
 export type ZipExtractOptions = ZipProgressOptions & {
-  /** Explicit strict-mode override. */
-  isStrict?: boolean;
   /** Allow materializing symlinks that remain contained under the extraction root. */
   shouldAllowSymlinks?: boolean;
   /** Extraction resource ceilings. */
@@ -194,10 +194,6 @@ export type ZipReaderIterOptions = {
 
 /** Options for auditing ZIP archives. */
 export type ZipAuditOptions = {
-  /** Safety profile controlling strict defaults. */
-  profile?: ZipProfile;
-  /** Explicit strict-mode override. */
-  isStrict?: boolean;
   /** Audit resource ceilings. */
   limits?: ZipLimits;
   /** Abort signal for audit operations. */
@@ -285,25 +281,21 @@ export type ZipNormalizeOptions = ZipProgressOptions & {
 
 /** Normalize report for ZIP archives. */
 export type ZipNormalizeReport = {
-  /** Stable schema version for JSON consumers. */
-  schemaVersion: string;
   /** True when normalize completed without error-severity issues. */
-  ok: boolean;
+  isSuccessful: boolean;
   /** Aggregate counters describing what normalization preserved, rewrote, or dropped. */
   summary: ZipAuditReport['summary'] & {
     /** Number of entries emitted after normalization. */
-    outputEntries: number;
+    outputEntryCount: number;
     /** Entries dropped by normalize policy. */
-    droppedEntries: number;
+    droppedEntryCount: number;
     /** Entries renamed to resolve conflicts. */
-    renamedEntries: number;
+    renamedEntryCount: number;
     /** Entries recompressed during rewrite. */
-    recompressedEntries: number;
+    recompressedEntryCount: number;
     /** Entries preserved byte-for-byte. */
-    preservedEntries: number;
+    preservedEntryCount: number;
   };
   /** Full issue list with stable machine codes. */
   issues: ZipIssue[];
-  /** JSON-safe serializer used by report schema tests. */
-  toJSON?: () => unknown;
 };

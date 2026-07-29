@@ -10,16 +10,34 @@ test('runtime dependencies remain zero', async () => {
     type?: string;
     engines?: { node?: string };
     dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
   };
   assert.ok(!pkg.dependencies || Object.keys(pkg.dependencies).length === 0);
   assert.equal(pkg.type, 'module');
   assert.ok(pkg.engines?.node?.startsWith('>=24'));
+  assert.match(pkg.devDependencies?.['typescript'] ?? '', /^[~^]?6\./);
 });
 
-test('TypeScript strict mode remains enabled', async () => {
+test('TypeScript 6 strictness checks remain enabled', async () => {
   const tsconfigText = await readFile(new URL('tsconfig.json', ROOT), 'utf8');
-  const tsconfig = JSON.parse(tsconfigText) as { compilerOptions?: { strict?: boolean } };
-  assert.equal(tsconfig.compilerOptions?.strict, true);
+  const tsconfig = JSON.parse(tsconfigText) as {
+    compilerOptions?: Record<string, unknown>;
+  };
+  const requiredChecks = [
+    'strict',
+    'exactOptionalPropertyTypes',
+    'isolatedDeclarations',
+    'isolatedModules',
+    'noUncheckedIndexedAccess',
+    'noUncheckedSideEffectImports',
+    'noUnusedLocals',
+    'noUnusedParameters',
+    'skipLibCheck'
+  ] as const;
+  for (const check of requiredChecks) {
+    const expected = check === 'skipLibCheck' ? false : true;
+    assert.equal(tsconfig.compilerOptions?.[check], expected, `${check} must be ${String(expected)}`);
+  }
 });
 
 test('default entrypoints avoid node:* imports at module evaluation', async () => {

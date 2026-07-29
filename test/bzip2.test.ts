@@ -30,9 +30,9 @@ test('openArchive reads tar.bz2 fixture and extracts entries', async () => {
 test('tar.bz2 audit passes for fixture', async () => {
   const data = await readFixture('fixture.tar.bz2');
   const reader = await openArchive(data);
-  const report = await reader.audit({ profile: 'agent' });
-  assert.equal(report.ok, true);
-  assert.equal(report.summary.errors, 0);
+  const report = await reader.audit();
+  assert.equal(report.isSafe, true);
+  assert.equal(report.summary.errorCount, 0);
 });
 
 test('bz2 single-file name inference honors filename', async () => {

@@ -1,4 +1,4 @@
-import { ZipError, ZipWarning } from '../../errors.js';
+import { ZipError, type ZipWarning } from '../../errors.js';
 import { parseAesExtra, parseExtraFields } from '../../extraFields.js';
 import { createZipCryptoDecryptTransform, decryptZipCryptoHeader } from '../../crypto/zipcrypto.js';
 import {

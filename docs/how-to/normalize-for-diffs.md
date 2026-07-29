@@ -19,7 +19,7 @@ Equivalent API pattern:
 ```ts
 import { openArchive } from "@ismail-elkorchi/bytefold";
 
-const reader = await openArchive(bytes, { profile: "strict" });
+const reader = await openArchive(bytes, { safetyProfile: "strict" });
 const writable = new WritableStream<Uint8Array>({
   write(chunk) {
     // store normalized bytes
@@ -34,14 +34,14 @@ const report = await reader.normalizeToWritable(writable, {
 });
 
 console.log(JSON.stringify({
-  ok: report.ok,
-  warnings: report.summary.warnings,
-  errors: report.summary.errors,
+  isSuccessful: report.isSuccessful,
+  warningCount: report.summary.warningCount,
+  errorCount: report.summary.errorCount,
 }, null, 2));
 ```
 
 ## Expected output or shape
-- JSON output contains `reportOk: true`.
+- JSON output contains `normalizationIsSuccessful: true`.
 - `outputBytes` indicates normalized archive size.
 
 ## Common failure modes

@@ -1,11 +1,11 @@
 /**
- * Goal: Show how profiles and explicit limits change archive audit outcomes.
+ * Goal: Show how safety profiles and explicit limits change archive audit outcomes.
  * Prereqs:
  * - Run from repo root after `npm run build`.
  * Run:
- * - `node examples/choose-profile-and-limits.mjs`
+ * - `node examples/configure-safety-and-limits.mjs`
  * Expected output:
- * - JSON object with `{ ok: true, compatOk, strictFailureCode }`.
+ * - JSON object with `{ isSuccessful: true, compatibleIsSafe, strictFailureCode }`.
  * Safety notes:
  * - Uses in-memory fixtures only; no filesystem or network access.
  */
@@ -18,14 +18,14 @@ export async function run() {
     { name: "safe/guide.txt", content: "beta" },
   ]);
 
-  const compatReader = await openArchive(bytes, { profile: "compat" });
-  const compatReport = await compatReader.audit({ profile: "compat" });
+  const compatReader = await openArchive(bytes, { safetyProfile: "compatible" });
+  const compatReport = await compatReader.audit();
 
   const { strictFailureCode, strictFailureMessage } = await captureStrictFailure(bytes);
 
   const payload = {
-    ok: true,
-    compatOk: compatReport.ok,
+    isSuccessful: true,
+    compatibleIsSafe: compatReport.isSafe,
     strictFailureCode,
     strictFailureMessage,
   };
@@ -40,7 +40,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 async function captureStrictFailure(bytes) {
   try {
     await openArchive(bytes, {
-      profile: "strict",
+      safetyProfile: "strict",
       limits: {
         maxUncompressedEntryBytes: 4,
         maxTotalUncompressedBytes: 8,

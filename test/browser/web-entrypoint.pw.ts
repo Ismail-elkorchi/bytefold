@@ -260,7 +260,7 @@ test('browser web: runtime-backed hostile decompression ratios fail for supporte
       let tested = 0;
       for (const algorithm of algorithms) {
         const support = caps.algorithms[algorithm];
-        if (!support?.compress || !support?.decompress) {
+        if (!support?.canCompress || !support?.canDecompress) {
           results.push({ algorithm, supported: false });
           continue;
         }
@@ -313,7 +313,7 @@ test('browser web: runtime-backed hostile decompression ratios fail for supporte
   }
 });
 
-test('browser web: tgz agent profile rejects hostile gzip ratios unless explicitly relaxed', async ({ page }) => {
+test('browser web: untrusted safety profile rejects hostile tgz ratios unless explicitly relaxed', async ({ page }) => {
   const harness = await startBrowserHarness();
 
   try {
@@ -325,7 +325,7 @@ test('browser web: tgz agent profile rejects hostile gzip ratios unless explicit
       compressModuleUrl: `${harness.baseUrl}${COMPRESS_MODULE_PATH}`
     });
 
-    test.skip(!caps.algorithms.gzip?.compress || !caps.algorithms.gzip?.decompress, 'gzip unavailable in this browser runtime');
+    test.skip(!caps.algorithms.gzip?.canCompress || !caps.algorithms.gzip?.canDecompress, 'gzip unavailable in this browser runtime');
 
     const result = await page.evaluate(async ({ moduleUrl, compressModuleUrl }) => {
       const bytefold = await import(moduleUrl);
@@ -395,7 +395,7 @@ test('browser web: tgz agent profile rejects hostile gzip ratios unless explicit
       try {
         await bytefold.openArchive(tgzBytes, {
           format: 'tgz',
-          profile: 'agent',
+          safetyProfile: 'untrusted',
           limits: { maxEntries: 10_000 }
         });
       } catch (err) {
@@ -411,7 +411,7 @@ test('browser web: tgz agent profile rejects hostile gzip ratios unless explicit
 
       const relaxed = await bytefold.openArchive(tgzBytes, {
         format: 'tgz',
-        profile: 'agent',
+        safetyProfile: 'untrusted',
         limits: { maxCompressionRatio: 1_000_000 }
       });
 

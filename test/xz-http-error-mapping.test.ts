@@ -3,10 +3,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { openArchive, ArchiveError } from '@ismail-elkorchi/bytefold/node';
-import { validateSchema, type JsonSchema } from './schema-validator.js';
 
 const FIXTURE_ROOT = new URL('../test/fixtures/', import.meta.url);
-const ERROR_SCHEMA = new URL('../schemas/error.schema.json', import.meta.url);
 
 const ETAG_V1 = '"bytefold-xz-etag-v1"';
 const ETAG_V2 = '"bytefold-xz-etag-v2"';
@@ -50,8 +48,6 @@ type MappingCase = {
 
 test('xz seekable preflight maps HTTP failures to archive HTTP codes', async () => {
   const bytes = new Uint8Array(await readFile(new URL('hello.txt.xz', FIXTURE_ROOT)));
-  const schema = (JSON.parse(await readFile(ERROR_SCHEMA, 'utf8')) as unknown) as JsonSchema;
-
   const cases: MappingCase[] = [
     {
       name: 'range unsupported',
@@ -114,8 +110,6 @@ test('xz seekable preflight maps HTTP failures to archive HTTP codes', async () 
           if (!(err instanceof ArchiveError)) return false;
           assert.equal(err.code, testCase.expectedArchiveCode, `${testCase.name} archive code mismatch`);
           const json = err.toJSON();
-          const result = validateSchema(schema, json);
-          assert.ok(result.ok, result.errors.join('\n'));
           const context = (json as { context?: Record<string, string> }).context;
           assert.equal(context?.httpCode, testCase.expectedHttpCode, `${testCase.name} http code mismatch`);
           return true;

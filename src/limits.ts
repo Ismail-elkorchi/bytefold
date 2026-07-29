@@ -53,7 +53,7 @@ const DEFAULT_LIMITS = Object.freeze({
   maxInputBytes: 2n * 1024n * 1024n * 1024n
 } satisfies Required<ResourceLimits>);
 
-const AGENT_LIMITS = Object.freeze({
+const UNTRUSTED_LIMITS = Object.freeze({
   maxEntries: 5000,
   maxUncompressedEntryBytes: 256n * 1024n * 1024n,
   maxTotalUncompressedBytes: 1024n * 1024n * 1024n,
@@ -73,4 +73,4 @@ const AGENT_LIMITS = Object.freeze({
 } satisfies Required<ResourceLimits>);
 
 export const DEFAULT_RESOURCE_LIMITS: Required<ResourceLimits> = DEFAULT_LIMITS;
-export const AGENT_RESOURCE_LIMITS: Required<ResourceLimits> = AGENT_LIMITS;
+export const UNTRUSTED_RESOURCE_LIMITS: Required<ResourceLimits> = UNTRUSTED_LIMITS;

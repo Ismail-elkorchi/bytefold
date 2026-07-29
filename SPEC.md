@@ -6,7 +6,7 @@ Reference contract for public behavior guarantees and support coverage.
 - Archive: a container of entries (files, directories, links) that can be opened, audited, normalized, and extracted.
 - Compression: byte-level transforms for entry payloads or whole archives (e.g., deflate, zstd, xz).
 - Audit: validation pass that reports issues without mutating data.
-- Normalize: deterministic rewrite that fixes or flags issues according to a profile.
+- Normalize: deterministic rewrite that fixes or flags issues according to a safety profile.
 
 ## Public API entrypoints
 The npm export surface is covered by `test/export-surface.test.ts`.
@@ -29,7 +29,7 @@ The npm export surface is covered by `test/export-surface.test.ts`.
 
 ## Behavior guarantees
 
-- The package is ESM-only, has no runtime dependencies, and keeps runtime-specific adapters behind explicit entrypoints.
+- The package is ESM-only, has no runtime dependencies, and keeps runtime-specific adapters behind explicit entrypoints. (tests: `test/repo-invariants.test.ts`, `test/export-surface.test.ts`)
 - Default, archive, compression, ZIP, TAR, Deno, Bun, and Web entrypoints do not import `node:*` during module evaluation.
 - Enqueued stream chunks remain immutable, and streaming decompression is independent of input chunk boundaries.
 - Audit, normalization, decompression, and extraction enforce documented input, output, dictionary, entry-count, and compression-ratio limits without emitting beyond configured ceilings.
@@ -42,6 +42,17 @@ The npm export surface is covered by `test/export-surface.test.ts`.
 - XZ decoding validates stream checks, filter chains, indexes, concatenation, padding, and resource ceilings. Corrupt XZ extraction is atomic.
 - Blob inputs remain bounded; ZIP blobs use random access, while other formats use bounded buffering.
 - ZIP password support exists for compatibility, not as a confidentiality guarantee. Traditional ZipCrypto is weak.
+
+## TypeScript contract
+
+- Source and declarations compile with TypeScript 6 under strict, exact-optional, unchecked-index, unused-code, isolated-module, isolated-declaration, side-effect-import, and full library-checking rules. (tests: `test/repo-invariants.test.ts`)
+
+## Safety profiles
+
+- `SafetyProfile` is the shared public union `"compatible" | "strict" | "untrusted"` for archive, ZIP, TAR, and compression APIs.
+- A reader's safety profile is selected at construction/open time with `safetyProfile`; audit, open-entry, and extraction calls cannot replace it with a second strictness setting.
+- `compatible` favors interoperability, `strict` is the default, and `untrusted` applies tighter default resource limits and treats audit warnings as unsafe.
+- Explicit `limits` override only the supplied fields; all other limits continue to come from the selected safety profile. (tests: `test/option-precedence.test.ts`, `test/audit.test.ts`, `test/archive-resource-limit-proofs.test.ts`)
 
 ## Gzip support details
 - Header CRC (FHCRC) is validated per RFC 1952 (`https://www.rfc-editor.org/rfc/rfc1952`). (tests: `test/gzip-fhcrc.test.ts`, `test/deno.smoke.ts`, `test/bun.smoke.ts`)
@@ -134,14 +145,14 @@ Write-negative proofs: `test/archive-writer-proof.test.ts`, `test/deno.smoke.ts`
 - URL behavior in web adapter: only HTTPS URLs are accepted; responses are always full-fetched before archive detection/opening, and no seekable HTTP range session is attempted in web adapter by design. `maxInputBytes` is enforced both from `Content-Length` and during streaming reads, with over-limit chunked/slow responses canceled before full transfer. (tests: `test/web-adapter.test.ts`, `test/security-audit-simulation.test.ts`)
 - ZIP on Blob uses seekable random access (`blob.slice(start, end).arrayBuffer()`), so listing/extracting ZIP from Blob stays bounded by seek budget and avoids full Blob buffering. (tests: `test/web-adapter.test.ts`)
 - Web write roundtrip contract: ZIP (store-only mode) and TAR can be created through the web entrypoint into pure Web `WritableStream` sinks, wrapped in Blob, and reopened with matching entry names/bytes plus safe audit/normalize behavior. (tests: `test/web-writer-roundtrip.test.ts`)
-- Browser credibility contract: Playwright browser smoke executes the public web/compress entrypoints in real Chromium/Firefox/WebKit and proves Blob ZIP roundtrip, ZIP/TAR writer roundtrip, capability-gated hostile decompression-ratio rejection, hostile tgz profile-agent rejection, and URL `maxInputBytes` adversarial abort behavior (bounded transfer + no `Range` requests). (tests: `test/browser/web-entrypoint.pw.ts`)
+- Browser credibility contract: Playwright browser smoke executes the public web/compress entrypoints in real Chromium/Firefox/WebKit and proves Blob ZIP roundtrip, ZIP/TAR writer roundtrip, capability-gated hostile decompression-ratio rejection, hostile tgz rejection under the `untrusted` safety profile, and URL `maxInputBytes` adversarial abort behavior (bounded transfer + no `Range` requests). (tests: `test/browser/web-entrypoint.pw.ts`)
 - XZ seekable preflight over Blob is not implemented in this iteration; Blob XZ paths use bounded full-buffer input handling and existing decode-time resource ceilings. (tests: `test/web-adapter.test.ts`, `test/resource-ceilings.test.ts`)
 - Compression capability reporting for web runtime:
   - `getCompressionCapabilities()` probes `CompressionStream` and `DecompressionStream` constructor acceptance independently for algorithm strings `gzip`, `deflate`, `deflate-raw`, `brotli`, and `zstd`;
-  - each algorithm reports `compress` and `decompress` truthfully per constructor acceptance; unsupported modes surface `COMPRESSION_UNSUPPORTED_ALGORITHM` when requested;
+  - each algorithm reports `canCompress` and `canDecompress` truthfully per constructor acceptance; unsupported modes surface `COMPRESSION_UNSUPPORTED_ALGORITHM` when requested;
   - pure-JS decode support remains for `bzip2` and `xz`;
-  - when either web compression constructor is missing, `notes` includes an explicit missing-constructor message. (tests: `test/compress-runtime-web.test.ts`, `test/support-matrix-behavior.test.ts`, `test/schema-contracts.test.ts`)
-- Runtime detection for capabilities uses `runtime: "web"` when Bun/Deno/Node markers are absent and either web compression global exists (`CompressionStream` or `DecompressionStream`). (tests: `test/compress-runtime-web.test.ts`, `test/schema-contracts.test.ts`)
+  - when either web compression constructor is missing, `limitations` includes an explicit missing-constructor message. (tests: `test/compress-runtime-web.test.ts`, `test/support-matrix-behavior.test.ts`)
+- Runtime detection for capabilities uses `runtime: "web"` when Bun/Deno/Node markers are absent and either web compression global exists (`CompressionStream` or `DecompressionStream`). (tests: `test/compress-runtime-web.test.ts`)
 
 ## Single-file compressed formats: entry naming
 Naming is deterministic and sanitized to a single path segment. (tests: `test/single-file-formats.test.ts`)
@@ -172,16 +183,16 @@ Naming is deterministic and sanitized to a single path segment. (tests: `test/si
 - Bzip2 concatenated streams decode sequentially across runtimes. (tests: `test/single-file-formats.test.ts`, `test/bun.smoke.ts`, `test/deno.smoke.ts`)
 
 ## Resource ceilings
-- Defaults (single source: `src/limits.ts`): `maxXzDictionaryBytes = 64 MiB` (agent profile: 32 MiB), `maxXzBufferedBytes = 1 MiB`, `maxXzIndexRecords = 1,000,000` (agent profile: 200,000), `maxXzIndexBytes = 64 MiB` (agent profile: 16 MiB), `maxXzPreflightBlockHeaders = 1024` (agent profile: 256), `maxZipCentralDirectoryBytes = 64 MiB` (agent profile: 16 MiB), `maxZipCommentBytes = 65,535` (agent profile: 16,384), `maxZipEocdSearchBytes = 65,558`, `maxBzip2BlockSize = 9`. (tests: `test/resource-ceilings.test.ts`, `test/resource-defaults.test.ts`, `test/xz-index-limits.test.ts`, `test/xz-seekable-preflight.test.ts`, `test/zip-seekable-preflight.test.ts`)
+- Defaults (single source: `src/limits.ts`): `maxXzDictionaryBytes = 64 MiB` (`untrusted`: 32 MiB), `maxXzBufferedBytes = 1 MiB`, `maxXzIndexRecords = 1,000,000` (`untrusted`: 200,000), `maxXzIndexBytes = 64 MiB` (`untrusted`: 16 MiB), `maxXzPreflightBlockHeaders = 1024` (`untrusted`: 256), `maxZipCentralDirectoryBytes = 64 MiB` (`untrusted`: 16 MiB), `maxZipCommentBytes = 65,535` (`untrusted`: 16,384), `maxZipEocdSearchBytes = 65,558`, `maxBzip2BlockSize = 9`. (tests: `test/resource-ceilings.test.ts`, `test/xz-index-limits.test.ts`, `test/xz-seekable-preflight.test.ts`, `test/zip-seekable-preflight.test.ts`)
 - `maxXzPreflightBlockHeaders` bounds seekable dictionary preflight; `0` disables block-header scanning and yields `COMPRESSION_RESOURCE_PREFLIGHT_INCOMPLETE` (info). (tests: `test/xz-seekable-preflight.test.ts`)
 - Rationale: XZ Index fields are encoded as VLIs up to 63 bits (`specs/xz-file-format.txt`), so record counts and index sizes can be arbitrarily large; the defaults cap scan time/space while allowing typical archives. (tests: `test/xz-index-limits.test.ts`)
 - XZ Index VLI decoding is streaming-safe even when VLI bytes split across chunks. (tests: `test/xz-vli-boundaries.test.ts`)
 - Overrides: ceilings are configurable via `limits` in `openArchive(...)`, `ArchiveReader.audit(...)`, and `ArchiveReader.normalizeToWritable(...)`, and via `limits` in `createDecompressor(...)`. (tests: `test/resource-ceilings.test.ts`, `test/deno.smoke.ts`, `test/bun.smoke.ts`)
-- Precedence rules (profile vs limits):
-  - `openArchive(...)`: `profile` chooses reader defaults for ZIP/TAR readers, and gzip/tgz layered opens resolve profile-derived decompression ceilings before inflate; `limits` overrides only the specified fields and unspecified ceilings stay on profile defaults. (tests: `test/option-precedence.test.ts`, `test/archive-resource-limit-proofs.test.ts`, `test/deno.smoke.ts`, `test/bun.smoke.ts`)
-  - `ZipReader` / `TarReader` construction: same rule as `openArchive` because the constructors resolve `profile` defaults first, then merge explicit `limits` field-by-field, and `isStrict` (if set) overrides profile strictness. (tests: `test/option-precedence.test.ts`)
-  - `createDecompressor(...)`: explicit scalar knobs (`maxOutputBytes`, `maxCompressionRatio`, `maxDictionaryBytes`, `maxBufferedInputBytes`) take precedence over their `limits` counterparts; remaining values come from `limits`; `profile` still controls behavior independently (for example, unsupported XZ checks in strict vs compat). (tests: `test/option-precedence.test.ts`, `test/deno.smoke.ts`, `test/bun.smoke.ts`, `test/xz-utils-conformance.test.ts`)
-  - `createArchiveWriter(...)`: no `profile`/`limits` API exists for writer creation; precedence is not applicable. (tests: `test/archive.test.ts`, `test/archive-writer-proof.test.ts`)
+- Precedence rules (safetyProfile vs limits):
+  - `openArchive(...)`: `safetyProfile` chooses reader defaults for ZIP/TAR readers, and gzip/tgz layered opens resolve safetyProfile-derived decompression ceilings before inflate; `limits` overrides only the specified fields and unspecified ceilings stay on safetyProfile defaults. (tests: `test/option-precedence.test.ts`, `test/archive-resource-limit-proofs.test.ts`, `test/deno.smoke.ts`, `test/bun.smoke.ts`)
+  - `ZipReader` / `TarReader` construction: same rule as `openArchive` because the constructors resolve `safetyProfile` defaults first, then merge explicit `limits` field-by-field. (tests: `test/option-precedence.test.ts`)
+  - `createDecompressor(...)`: explicit scalar knobs (`maxOutputBytes`, `maxCompressionRatio`, `maxDictionaryBytes`, `maxBufferedInputBytes`) take precedence over their `limits` counterparts; remaining values come from `limits`; `safetyProfile` still controls behavior independently (for example, unsupported XZ checks under `strict` versus `compatible`). (tests: `test/option-precedence.test.ts`, `test/deno.smoke.ts`, `test/bun.smoke.ts`, `test/xz-utils-conformance.test.ts`)
+  - `createArchiveWriter(...)`: no `safetyProfile`/`limits` API exists for writer creation; precedence is not applicable. (tests: `test/archive.test.ts`, `test/archive-writer-proof.test.ts`)
 - Audit preflight: bzip2 block size and xz dictionary size are checked from headers and reported as `COMPRESSION_RESOURCE_LIMIT` without full decompression. (tests: `test/resource-ceilings.test.ts`, `test/deno.smoke.ts`, `test/bun.smoke.ts`, `test/xz-seekable-preflight.test.ts`)
 - `maxTotalDecompressedBytes` enforces output ceilings for gzip/deflate/brotli/zstd with `COMPRESSION_RESOURCE_LIMIT` and no output beyond the limit. (tests: `test/compression-resource-limits.test.ts`)
 
@@ -196,15 +207,12 @@ Naming is deterministic and sanitized to a single path segment. (tests: `test/si
 ## Error model
 - Stable error classes: `ZipError`, `CompressionError`, `ArchiveError`.
 - Stable error codes are defined in `src/errors.ts`, `src/compress/errors.ts`, and `src/archive/errors.ts`.
-- Error JSON includes `schemaVersion: "1"` plus `hint` and `context`, and serializes as plain objects with string/number fields only.
-- Error JSON context policy: `context` MUST NOT duplicate any top-level key name. Keys that are top-level in an error payload (`schemaVersion`, `name`, `code`, `message`, `hint`, `context`, plus optional top-level fields like `entryName`, `method`, `offset`, `algorithm`) are stripped from `context` during serialization so machine consumers have one canonical location per fact. (tests: `test/error-json-ambiguity.test.ts`, `test/error-contracts.test.ts`)
-- JSON schema: `schemas/error.schema.json`. (tests: `test/schema-contracts.test.ts`, `test/error-contracts.test.ts`)
+- Error JSON includes one canonical human-readable `message` and a `context` object; it serializes as a plain JSON-safe object.
+- Error JSON context policy: `context` MUST NOT duplicate any top-level key name. Keys that are top-level in an error payload (`name`, `code`, `message`, `context`, plus optional top-level fields like `entryName`, `method`, `offset`, `algorithm`) are stripped from `context` during serialization so machine consumers have one canonical location per fact. (tests: `test/error-json-ambiguity.test.ts`, `test/error-contracts.test.ts`)
 
 ## Report model
-- Reports are JSON-safe objects with `schemaVersion: "1"` and primitive fields only.
-- `ArchiveDetectionReport`, `ArchiveAuditReport`, `ArchiveNormalizeReport`, and `CompressionCapabilities` use numbers/strings/arrays only; no `bigint`.
-- Any report `toJSON()` implementation MUST return JSON-safe data.
-- JSON schemas: `schemas/detection-report.schema.json`, `schemas/audit-report.schema.json`, `schemas/normalize-report.schema.json`, `schemas/capabilities-report.schema.json`. (tests: `test/schema-contracts.test.ts`)
-
-## Schema validation
-Supported JSON Schema subset (enforced by `test/schema-contracts.test.ts` and `test/schema-validator.ts`): `type`, `required`, `properties`, `enum`, `items`, `additionalProperties`.
+- Exported TypeScript report types are the sole structural contract; reports do not carry a separately versioned schema marker.
+- Reports are plain JSON-safe objects. `ArchiveDetectionReport`, `ArchiveAuditReport`, `ArchiveNormalizeReport`, and `CompressionCapabilities` contain no `bigint`.
+- Audit reports expose `isSafe`; normalization reports expose `isSuccessful`; summary counts use explicit singular names ending in `Count`.
+- Compression capability entries expose `canCompress` and `canDecompress`, and runtime caveats are collected in `limitations`.
+- Issue codes are exported literal unions, while `details` is recursively JSON-safe. Representative report tests assert exact top-level fields and serialization behavior. (tests: `test/json-safety.test.ts`, `test/export-surface.test.ts`)

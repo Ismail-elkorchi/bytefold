@@ -10,12 +10,12 @@ import { ZipError, ZipReader } from '@ismail-elkorchi/bytefold/zip';
 const HELLO_XZ = new URL('../test/fixtures/hello.txt.xz', import.meta.url);
 const UNSUPPORTED_CHECK_XZ = new URL('../test/fixtures/xz-utils/unsupported-check.xz', import.meta.url);
 
-test('openArchive: explicit limits override one field while other fields stay on profile defaults', async () => {
+test('openArchive: explicit limits override one field while other fields stay on safetyProfile defaults', async () => {
   const zipBytes = await buildHighRatioZip();
 
   const relaxedReader = await openArchive(zipBytes, {
     format: 'zip',
-    profile: 'agent',
+    safetyProfile: 'untrusted',
     limits: { maxCompressionRatio: 1_000_000 }
   });
   const relaxedAudit = await relaxedReader.audit();
@@ -25,18 +25,18 @@ test('openArchive: explicit limits override one field while other fields stay on
     () =>
       openArchive(zipBytes, {
         format: 'zip',
-        profile: 'agent',
+        safetyProfile: 'untrusted',
         limits: { maxEntries: 10_000 }
       }),
     (err: unknown) => err instanceof ZipError && err.code === 'ZIP_LIMIT_EXCEEDED'
   );
 });
 
-test('ZipReader construction: profile defaults apply, explicit limits override only specified fields', async () => {
+test('ZipReader construction: safetyProfile defaults apply, explicit limits override only specified fields', async () => {
   const zipBytes = await buildHighRatioZip();
 
   const relaxedReader = await ZipReader.fromUint8Array(zipBytes, {
-    profile: 'agent',
+    safetyProfile: 'untrusted',
     limits: { maxCompressionRatio: 1_000_000 }
   });
   try {
@@ -49,52 +49,52 @@ test('ZipReader construction: profile defaults apply, explicit limits override o
   await assert.rejects(
     () =>
       ZipReader.fromUint8Array(zipBytes, {
-        profile: 'agent',
+        safetyProfile: 'untrusted',
         limits: { maxEntries: 10_000 }
       }),
     (err: unknown) => err instanceof ZipError && err.code === 'ZIP_LIMIT_EXCEEDED'
   );
 });
 
-test('TarReader construction: explicit limit override is honored and strictness still follows profile', async () => {
+test('TarReader construction: explicit limit override is honored and strictness still follows safetyProfile', async () => {
   const tarBytes = await buildTarArchive(['one.txt', 'two.txt']);
   await assert.rejects(
-    () => TarReader.fromUint8Array(tarBytes, { profile: 'agent', limits: { maxEntries: 1 } }),
+    () => TarReader.fromUint8Array(tarBytes, { safetyProfile: 'untrusted', limits: { maxEntries: 1 } }),
     (err: unknown) => err instanceof ArchiveError && err.code === 'ARCHIVE_LIMIT_EXCEEDED'
   );
 
   const relaxedEntryLimitReader = await TarReader.fromUint8Array(tarBytes, {
-    profile: 'agent',
+    safetyProfile: 'untrusted',
     limits: { maxEntries: 10 }
   });
   const relaxedEntryLimitAudit = await relaxedEntryLimitReader.audit();
-  assert.equal(relaxedEntryLimitAudit.summary.errors, 0);
+  assert.equal(relaxedEntryLimitAudit.summary.errorCount, 0);
 
   const corrupted = corruptTarHeaderChecksum(tarBytes);
   const compatReader = await TarReader.fromUint8Array(corrupted, {
-    profile: 'compat',
+    safetyProfile: 'compatible',
     limits: { maxEntries: 10 }
   });
   const parseWarning = compatReader.warnings().find((issue) => issue.code === 'TAR_BAD_HEADER');
-  assert.ok(parseWarning, 'expected TAR_BAD_HEADER parse warning in compat profile');
+  assert.ok(parseWarning, 'expected TAR_BAD_HEADER parse warning under the compatible safety profile');
   assert.equal(parseWarning.severity, 'warning');
   const compatAudit = await compatReader.audit();
-  assert.equal(compatAudit.summary.errors, 0);
+  assert.equal(compatAudit.summary.errorCount, 0);
 
   await assert.rejects(
-    () => TarReader.fromUint8Array(corrupted, { profile: 'agent', limits: { maxEntries: 10 } }),
+    () => TarReader.fromUint8Array(corrupted, { safetyProfile: 'untrusted', limits: { maxEntries: 10 } }),
     (err: unknown) => err instanceof ArchiveError && err.code === 'ARCHIVE_BAD_HEADER'
   );
 });
 
-test('openArchive: gzip profile defaults apply and explicit limits override only the specified field', async () => {
+test('openArchive: gzip safetyProfile defaults apply and explicit limits override only the specified field', async () => {
   const gzipBytes = buildHighRatioGzip();
 
   await assert.rejects(
     () =>
       openArchive(gzipBytes, {
         format: 'gz',
-        profile: 'agent',
+        safetyProfile: 'untrusted',
         limits: { maxEntries: 10_000 }
       }),
     (err: unknown) =>
@@ -105,14 +105,14 @@ test('openArchive: gzip profile defaults apply and explicit limits override only
 
   const relaxedReader = await openArchive(gzipBytes, {
     format: 'gz',
-    profile: 'agent',
+    safetyProfile: 'untrusted',
     limits: { maxCompressionRatio: 1_000_000 }
   });
   const relaxedAudit = await relaxedReader.audit();
   assert.equal(findIssue(relaxedAudit.issues, 'GZIP_LIMIT_EXCEEDED'), undefined);
 });
 
-test('createDecompressor: explicit options override limits, profile behavior remains independent', async () => {
+test('createDecompressor: explicit options override limits, safetyProfile behavior remains independent', async () => {
   const helloXzBytes = new Uint8Array(await readFile(HELLO_XZ));
   const unsupportedCheckBytes = new Uint8Array(await readFile(UNSUPPORTED_CHECK_XZ));
 
@@ -120,7 +120,7 @@ test('createDecompressor: explicit options override limits, profile behavior rem
     chunkReadable(helloXzBytes, 4).pipeThrough(
       createDecompressor({
         algorithm: 'xz',
-        profile: 'agent',
+        safetyProfile: 'untrusted',
         limits: { maxXzBufferedBytes: 1 },
         maxBufferedInputBytes: 64 * 1024
       })
@@ -134,7 +134,7 @@ test('createDecompressor: explicit options override limits, profile behavior rem
         chunkReadable(helloXzBytes, 4).pipeThrough(
           createDecompressor({
             algorithm: 'xz',
-            profile: 'agent',
+            safetyProfile: 'untrusted',
             limits: { maxXzBufferedBytes: 1 }
           })
         )
@@ -147,7 +147,7 @@ test('createDecompressor: explicit options override limits, profile behavior rem
       chunkReadable(unsupportedCheckBytes, 16).pipeThrough(
         createDecompressor({
           algorithm: 'xz',
-          profile: 'compat',
+          safetyProfile: 'compatible',
           limits: { maxXzBufferedBytes: 64 * 1024 }
         })
       )
@@ -160,7 +160,7 @@ test('createDecompressor: explicit options override limits, profile behavior rem
         chunkReadable(unsupportedCheckBytes, 16).pipeThrough(
           createDecompressor({
             algorithm: 'xz',
-            profile: 'strict',
+            safetyProfile: 'strict',
             limits: { maxXzBufferedBytes: 64 * 1024 }
           })
         )

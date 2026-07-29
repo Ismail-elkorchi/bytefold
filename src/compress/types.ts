@@ -1,5 +1,7 @@
 import type { ResourceLimits } from '../limits.js';
+import type { SafetyProfile } from '../safety.js';
 export type { ResourceLimits } from '../limits.js';
+export type { SafetyProfile } from '../safety.js';
 
 /** Supported compression algorithms. */
 export type CompressionAlgorithm = 'gzip' | 'deflate' | 'deflate-raw' | 'brotli' | 'zstd' | 'bzip2' | 'xz';
@@ -19,9 +21,6 @@ export type CompressionProgressEvent = {
   bytesOut: bigint;
 };
 
-/** Safety profile for compression checks. */
-export type CompressionProfile = 'compat' | 'strict' | 'agent';
-
 /** Options for creating compressors/decompressors. */
 export type CompressionOptions = {
   /** Compression algorithm for the transform pipeline. */
@@ -29,7 +28,7 @@ export type CompressionOptions = {
   /** Abort signal for stream setup and processing. */
   signal?: AbortSignal;
   /** Progress callback for byte counters per stage. */
-  onProgress?: (ev: CompressionProgressEvent) => void;
+  onProgress?: (event: CompressionProgressEvent) => void;
   /** Generic compression level hint for codec backends. */
   level?: number;
   /** Quality hint used by codecs that expose quality knobs. */
@@ -44,14 +43,12 @@ export type CompressionOptions = {
   maxBufferedInputBytes?: number;
   /** Shared resource ceilings reused from archive limits. */
   limits?: ResourceLimits;
-  /** Safety profile controlling strict default ceilings. */
-  profile?: CompressionProfile;
+  /** Safety preset controlling default resource ceilings. */
+  safetyProfile?: SafetyProfile;
 };
 
 /** Runtime compression capabilities report. */
 export type CompressionCapabilities = {
-  /** Stable JSON schema version for capability payloads. */
-  schemaVersion: string;
   /** Runtime family where capability probing executed. */
   runtime: 'node' | 'deno' | 'bun' | 'web' | 'unknown';
   /** Per-algorithm compress/decompress support and backend source. */
@@ -59,13 +56,13 @@ export type CompressionCapabilities = {
     CompressionAlgorithm,
     {
       /** True when compression is supported for this algorithm. */
-      compress: boolean;
+      canCompress: boolean;
       /** True when decompression is supported for this algorithm. */
-      decompress: boolean;
+      canDecompress: boolean;
       /** Backend providing the reported support. */
       backend: CompressionBackend;
     }
   >;
   /** Supplemental notes describing gating/compatibility details. */
-  notes: string[];
+  limitations: string[];
 };

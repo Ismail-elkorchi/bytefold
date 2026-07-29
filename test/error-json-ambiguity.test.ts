@@ -4,17 +4,13 @@ import { readFile } from 'node:fs/promises';
 import { ArchiveError, createArchiveWriter, openArchive } from '@ismail-elkorchi/bytefold';
 import { CompressionError, createCompressor, createDecompressor } from '@ismail-elkorchi/bytefold/compress';
 import { ZipError } from '@ismail-elkorchi/bytefold/zip';
-import { validateSchema, type JsonSchema } from './schema-validator.js';
 
-const ERROR_SCHEMA = new URL('../schemas/error.schema.json', import.meta.url);
 const XZ_BAD = new URL('../test/fixtures/xz-utils/bad-1-check-crc32.xz', import.meta.url);
 
 type ErrorJson = {
-  schemaVersion: string;
   name: string;
   code: string;
   message: string;
-  hint: string;
   context: Record<string, string>;
   entryName?: string;
   method?: number;
@@ -23,7 +19,6 @@ type ErrorJson = {
 };
 
 test('error JSON context avoids top-level shadow keys across subsystems', async () => {
-  const schema = (JSON.parse(await readFile(ERROR_SCHEMA, 'utf8')) as unknown) as JsonSchema;
   const { HttpError } = (await import(new URL('../dist/http/errors.js', import.meta.url).href)) as {
     HttpError: new (
       code: 'HTTP_RANGE_INVALID',
@@ -133,9 +128,11 @@ test('error JSON context avoids top-level shadow keys across subsystems', async 
 
   for (const entry of errors) {
     const json = entry.value.toJSON();
-    const schemaResult = validateSchema(schema, json);
-    assert.ok(schemaResult.ok, `${entry.label}: ${schemaResult.errors.join('\n')}`);
+    assert.doesNotThrow(() => JSON.stringify(json), `${entry.label} must be JSON-safe`);
     assertNoShadowedContextKeys(json);
+    if (entry.label === 'archive-class' || entry.label === 'http-class') {
+      assert.equal(json.context['hint'], 'shadow');
+    }
   }
 });
 

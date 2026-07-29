@@ -12,7 +12,7 @@ class BaseSink implements Sink {
   position: bigint = 0n;
   private readonly writer: WritableStreamDefaultWriter<Uint8Array>;
 
-  constructor(private readonly stream: WritableStream<Uint8Array>) {
+  constructor(stream: WritableStream<Uint8Array>) {
     this.writer = stream.getWriter();
   }
 

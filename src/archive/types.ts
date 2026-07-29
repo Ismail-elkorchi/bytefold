@@ -1,6 +1,12 @@
 import type { CompressionAlgorithm } from '../compress/types.js';
+import type { JsonObject } from '../json.js';
 import type { ResourceLimits } from '../limits.js';
+import type { SafetyProfile } from '../safety.js';
+import type { ArchiveErrorCode } from './errors.js';
+import type { CompressionErrorCode } from '../compress/errors.js';
+import type { ZipIssueCode } from '../types.js';
 export type { ResourceLimits } from '../limits.js';
+export type { SafetyProfile } from '../safety.js';
 
 /** Supported archive and compression format identifiers. */
 export type ArchiveFormat =
@@ -17,8 +23,6 @@ export type ArchiveFormat =
   | 'tar.br'
   | 'xz'
   | 'tar.xz';
-/** Safety profile for audit/normalize behavior. */
-export type ArchiveProfile = 'compat' | 'strict' | 'agent';
 /** Severity level for archive issues. */
 export type ArchiveIssueSeverity = 'info' | 'warning' | 'error';
 /** How the archive input was provided. */
@@ -26,8 +30,6 @@ export type ArchiveInputKind = 'file' | 'url' | 'bytes' | 'stream' | 'blob';
 
 /** Detection report for layered archives and compression. */
 export type ArchiveDetectionReport = {
-  /** Stable schema version for JSON consumers. */
-  schemaVersion: string;
   /** How the caller supplied input bytes/stream/blob/path/url. */
   inputKind: ArchiveInputKind;
   /** Container/compression detection details. */
@@ -37,7 +39,7 @@ export type ArchiveDetectionReport = {
     /** Compression layer when present (`gzip`/`xz`/etc.). */
     compression?: CompressionAlgorithm | 'none';
     /** Ordered container/compression labels describing the full stack. */
-    layers: string[];
+    layers: Array<'zip' | 'tar' | CompressionAlgorithm>;
   };
   /** Confidence score for detection source (`forced`, filename hint, magic bytes). */
   confidence: 'high' | 'medium' | 'low';
@@ -46,9 +48,30 @@ export type ArchiveDetectionReport = {
 };
 
 /** A single audit/normalize issue found in an archive. */
+export type ArchiveIssueCode =
+  | ArchiveErrorCode
+  | CompressionErrorCode
+  | ZipIssueCode
+  | 'COMPRESSION_RESOURCE_PREFLIGHT_INCOMPLETE'
+  | 'BROTLI_LIMIT_EXCEEDED'
+  | 'BZIP2_LIMIT_EXCEEDED'
+  | 'GZIP_LIMIT_EXCEEDED'
+  | 'XZ_LIMIT_EXCEEDED'
+  | 'ZSTD_LIMIT_EXCEEDED'
+  | 'TAR_BAD_HEADER'
+  | 'TAR_CASE_COLLISION'
+  | 'TAR_DUPLICATE_ENTRY'
+  | 'TAR_LIMIT_EXCEEDED'
+  | 'TAR_PARSE_FAILED'
+  | 'TAR_PATH_TRAVERSAL'
+  | 'TAR_SYMLINK_PRESENT'
+  | 'TAR_UNICODE_COLLISION'
+  | 'TAR_UNSUPPORTED_ENTRY';
+
+/** A single audit/normalize issue found in an archive. */
 export type ArchiveIssue = {
   /** Stable machine code for filtering and alerting. */
-  code: string;
+  code: ArchiveIssueCode;
   /** Severity for policy decisions (`info`/`warning`/`error`). */
   severity: ArchiveIssueSeverity;
   /** Human-readable explanation of the issue. */
@@ -58,57 +81,49 @@ export type ArchiveIssue = {
   /** Byte offset string when available from parser state. */
   offset?: string;
   /** Additional structured context for machine consumers. */
-  details?: Record<string, unknown>;
+  details?: JsonObject;
 };
 
 /** Audit summary for an archive. */
 export type ArchiveAuditReport = {
-  /** Stable schema version for JSON consumers. */
-  schemaVersion: string;
-  /** True when no error-severity issues are present. */
-  ok: boolean;
+  /** Whether the archive satisfies the reader's safety profile. */
+  isSafe: boolean;
   /** Aggregate counts from the audit pass. */
   summary: {
     /** Number of entries observed in the archive. */
-    entries: number;
+    entryCount: number;
     /** Count of warning-severity issues. */
-    warnings: number;
+    warningCount: number;
     /** Count of error-severity issues. */
-    errors: number;
+    errorCount: number;
     /** Total payload bytes when available. */
-    totalBytes?: number;
+    totalByteCount?: number;
   };
   /** Full issue list with stable machine codes. */
   issues: ArchiveIssue[];
-  /** JSON-safe serializer used by report schema tests. */
-  toJSON?: () => unknown;
 };
 
 /** Normalize summary for an archive. */
 export type ArchiveNormalizeReport = {
-  /** Stable schema version for JSON consumers. */
-  schemaVersion: string;
   /** True when normalize completed without error-severity issues. */
-  ok: boolean;
+  isSuccessful: boolean;
   /** Aggregate counts from normalize output. */
   summary: {
     /** Number of input entries inspected. */
-    entries: number;
+    entryCount: number;
     /** Number of entries emitted to normalized output. */
-    outputEntries: number;
+    outputEntryCount: number;
     /** Entries dropped by normalize policy. */
-    droppedEntries: number;
+    droppedEntryCount: number;
     /** Entries renamed to resolve conflicts. */
-    renamedEntries: number;
+    renamedEntryCount: number;
     /** Warning-severity issue count. */
-    warnings: number;
+    warningCount: number;
     /** Error-severity issue count. */
-    errors: number;
+    errorCount: number;
   };
   /** Full issue list with stable machine codes. */
   issues: ArchiveIssue[];
-  /** JSON-safe serializer used by report schema tests. */
-  toJSON?: () => unknown;
 };
 
 /** Limits for archive processing and validation. */
@@ -138,18 +153,37 @@ export type ArchiveEntry = {
   linkName?: string;
   /** Lazy stream opener for entry payload bytes. */
   open: () => Promise<ReadableStream<Uint8Array>>;
-  /** Format-specific raw entry metadata for advanced tooling. */
-  raw?: unknown;
+};
+
+/** ZIP-specific options accepted by the unified archive reader. */
+export type ArchiveZipOpenOptions = {
+  /** Retain parsed ZIP entries for repeated access. */
+  shouldStoreEntries?: boolean;
+  /** HTTP range-read settings for seekable URL inputs. */
+  http?: {
+    /** Additional request headers. */
+    headers?: Record<string, string>;
+    /** In-memory range block cache settings. */
+    cache?: { blockSize?: number; maxBlocks?: number };
+    /** Abort signal for HTTP requests. */
+    signal?: AbortSignal;
+    /** Validator policy for remote resource consistency. */
+    snapshotPolicy?: 'require-strong-etag' | 'best-effort';
+  };
+};
+
+/** TAR-specific options accepted by the unified archive reader. */
+export type ArchiveTarOpenOptions = {
+  /** Retain parsed TAR entries for repeated access. */
+  shouldStoreEntries?: boolean;
 };
 
 /** Options for opening/detecting archives. */
 export type ArchiveOpenOptions = {
   /** Force format or use `auto` detection (default). */
   format?: ArchiveFormat | 'auto';
-  /** Safety profile used to resolve strict defaults and limits. */
-  profile?: ArchiveProfile;
-  /** Explicit strict-mode override. */
-  isStrict?: boolean;
+  /** Safety preset used for validation and default resource limits. */
+  safetyProfile?: SafetyProfile;
   /** Resource ceilings for input/decompression/extraction. */
   limits?: ArchiveLimits;
   /** Abort signal for open/detect/list pipelines. */
@@ -166,7 +200,7 @@ export type ArchiveOpenOptions = {
   /** Explicit input kind override for reporting. */
   inputKind?: ArchiveInputKind;
   /** ZIP-reader specific passthrough options. */
-  zip?: Record<string, unknown>;
+  zip?: ArchiveZipOpenOptions;
   /** TAR-reader specific passthrough options. */
-  tar?: Record<string, unknown>;
+  tar?: ArchiveTarOpenOptions;
 };

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { ArchiveError, openArchive, TarReader, TarWriter, createArchiveWriter } from '@ismail-elkorchi/bytefold';
-import { getCompressionCapabilities } from '@ismail-elkorchi/bytefold/compress';
+import { createCompressor, getCompressionCapabilities } from '@ismail-elkorchi/bytefold/compress';
 
 const encoder = new TextEncoder();
 
@@ -66,7 +66,7 @@ test('openArchive auto-detects tgz', async () => {
   await tarWriter.close();
   const tarBytes = concatChunks(tarChunks);
 
-  const gzipTransform = new CompressionStream('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>;
+  const gzipTransform = createCompressor({ algorithm: 'gzip' });
   const gzStream = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(tarBytes);
@@ -159,7 +159,7 @@ test('openArchive supports Blob non-zip input', async () => {
 
 test('openArchive detects tar.zst', async () => {
   const caps = getCompressionCapabilities();
-  if (!caps.algorithms.zstd.compress || !caps.algorithms.zstd.decompress) {
+  if (!caps.algorithms.zstd.canCompress || !caps.algorithms.zstd.canDecompress) {
     assert.fail('zstd support is required by the support matrix; update runtime policy or SPEC.md if unavailable');
   }
   const chunks: Uint8Array[] = [];
@@ -190,7 +190,7 @@ test('openArchive detects tar.zst', async () => {
 
 test('openArchive does not auto-detect tar.br without hint', async () => {
   const caps = getCompressionCapabilities();
-  if (!caps.algorithms.brotli.compress || !caps.algorithms.brotli.decompress) {
+  if (!caps.algorithms.brotli.canCompress || !caps.algorithms.brotli.canDecompress) {
     assert.fail('brotli support is required by the support matrix; update runtime policy or SPEC.md if unavailable');
   }
   const chunks: Uint8Array[] = [];
@@ -211,7 +211,7 @@ test('openArchive does not auto-detect tar.br without hint', async () => {
 
 test('openArchive detects tar.br with explicit hint', async () => {
   const caps = getCompressionCapabilities();
-  if (!caps.algorithms.brotli.compress || !caps.algorithms.brotli.decompress) {
+  if (!caps.algorithms.brotli.canCompress || !caps.algorithms.brotli.canDecompress) {
     assert.fail('brotli support is required by the support matrix; update runtime policy or SPEC.md if unavailable');
   }
   const chunks: Uint8Array[] = [];
@@ -242,7 +242,7 @@ test('openArchive detects tar.br with explicit hint', async () => {
 
 test('openArchive reads tar.zst fixture', async () => {
   const caps = getCompressionCapabilities();
-  if (!caps.algorithms.zstd.compress || !caps.algorithms.zstd.decompress) {
+  if (!caps.algorithms.zstd.canCompress || !caps.algorithms.zstd.canDecompress) {
     assert.fail('zstd support is required by the support matrix; update runtime policy or SPEC.md if unavailable');
   }
   const bytes = new Uint8Array(await readFile(new URL('../test/fixtures/fixture.tar.zst', import.meta.url)));
@@ -259,7 +259,7 @@ test('openArchive reads tar.zst fixture', async () => {
 
 test('openArchive reads tar.br fixture with explicit hint', async () => {
   const caps = getCompressionCapabilities();
-  if (!caps.algorithms.brotli.compress || !caps.algorithms.brotli.decompress) {
+  if (!caps.algorithms.brotli.canCompress || !caps.algorithms.brotli.canDecompress) {
     assert.fail('brotli support is required by the support matrix; update runtime policy or SPEC.md if unavailable');
   }
   const bytes = new Uint8Array(await readFile(new URL('../test/fixtures/fixture.tar.br', import.meta.url)));
@@ -274,7 +274,7 @@ test('openArchive reads tar.br fixture with explicit hint', async () => {
   assert.deepEqual(entries, ['hello.txt']);
 });
 
-test('agent workflow: open → audit → assertSafe → extract', async () => {
+test('untrusted-input workflow: open → audit → assertSafe → extract', async () => {
   const chunks: Uint8Array[] = [];
   const writable = new WritableStream<Uint8Array>({
     write(chunk) {
@@ -282,19 +282,19 @@ test('agent workflow: open → audit → assertSafe → extract', async () => {
     }
   });
   const writer = createArchiveWriter('zip', writable);
-  await writer.add('safe.txt', encoder.encode('agent data'));
+  await writer.add('safe.txt', encoder.encode('safe data'));
   await writer.close();
   const zipBytes = concatChunks(chunks);
 
-  const reader = await openArchive(zipBytes, { profile: 'agent' });
-  const report = await reader.audit({ profile: 'agent' });
-  assert.equal(report.ok, true);
-  await reader.assertSafe({ profile: 'agent' });
+  const reader = await openArchive(zipBytes, { safetyProfile: 'untrusted' });
+  const report = await reader.audit();
+  assert.equal(report.isSafe, true);
+  await reader.assertSafe();
   const entries: string[] = [];
   for await (const entry of reader.entries()) {
     entries.push(entry.name);
     const data = await collect(await entry.open());
-    assert.equal(new TextDecoder().decode(data), 'agent data');
+    assert.equal(new TextDecoder().decode(data), 'safe data');
   }
   assert.deepEqual(entries, ['safe.txt']);
 });

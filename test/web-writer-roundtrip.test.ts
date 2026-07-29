@@ -24,13 +24,13 @@ test('web writer roundtrip: zip store-only -> blob -> openArchive', async () => 
   assert.deepEqual(entries['hello.txt'], helloBytes);
   assert.deepEqual(entries['nested/hello.txt'], helloBytes);
 
-  const audit = await archive.audit({ profile: 'agent' });
-  assert.equal(audit.ok, true);
-  assert.equal(audit.summary.errors, 0);
+  const audit = await archive.audit();
+  assert.equal(audit.isSafe, true);
+  assert.equal(audit.summary.errorCount, 0);
 
   const { report: normalizeReport, bytes: normalizedBytes } = await normalizeArchiveToBytes(archive);
-  assert.equal(normalizeReport.ok, true);
-  assert.equal(normalizeReport.summary.errors, 0);
+  assert.equal(normalizeReport.isSuccessful, true);
+  assert.equal(normalizeReport.summary.errorCount, 0);
 
   const normalized = await openArchive(new Blob([blobPartFromBytes(normalizedBytes)], { type: 'application/zip' }), {
     format: 'zip'
@@ -58,13 +58,13 @@ test('web writer roundtrip: tar -> blob -> openArchive', async () => {
   assert.deepEqual(Object.keys(entries), ['hello.txt']);
   assert.deepEqual(entries['hello.txt'], helloBytes);
 
-  const audit = await archive.audit({ profile: 'agent' });
-  assert.equal(audit.ok, true);
-  assert.equal(audit.summary.errors, 0);
+  const audit = await archive.audit();
+  assert.equal(audit.isSafe, true);
+  assert.equal(audit.summary.errorCount, 0);
 
   const { report: normalizeReport, bytes: normalizedBytes } = await normalizeArchiveToBytes(archive);
-  assert.equal(normalizeReport.ok, true);
-  assert.equal(normalizeReport.summary.errors, 0);
+  assert.equal(normalizeReport.isSuccessful, true);
+  assert.equal(normalizeReport.summary.errorCount, 0);
 
   const normalized = await openArchive(new Blob([blobPartFromBytes(normalizedBytes)], { type: 'application/x-tar' }), {
     format: 'tar'

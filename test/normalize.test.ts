@@ -50,7 +50,7 @@ test('normalize safe mode produces deterministic ordering and recompresses', asy
 
   const reader = await ZipReader.fromUint8Array(zip);
   const { report, data } = await normalizeZip(reader, { mode: 'safe', isDeterministic: true });
-  assert.equal(report.summary.recompressedEntries, 2);
+  assert.equal(report.summary.recompressedEntryCount, 2);
 
   const normalized = await ZipReader.fromUint8Array(data);
   const names = normalized.entries().map((entry) => entry.name);
@@ -88,7 +88,7 @@ test('normalize can rename duplicate entries', async () => {
 
   const reader = await ZipReader.fromUint8Array(zip);
   const { report, data } = await normalizeZip(reader, { mode: 'safe', isDeterministic: true, onDuplicate: 'rename' });
-  assert.equal(report.summary.renamedEntries, 1);
+  assert.equal(report.summary.renamedEntryCount, 1);
 
   const normalized = await ZipReader.fromUint8Array(data);
   const names = normalized.entries().map((entry) => entry.name).sort();

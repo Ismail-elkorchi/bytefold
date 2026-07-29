@@ -2,9 +2,9 @@ import type {
   ArchiveAuditReport,
   ArchiveIssue,
   ArchiveLimits,
-  ArchiveNormalizeReport,
-  ArchiveProfile
+  ArchiveNormalizeReport
 } from '../archive/types.js';
+import type { SafetyProfile } from '../safety.js';
 
 /** TAR entry type identifiers. */
 export type TarEntryType =
@@ -52,10 +52,8 @@ export type TarNormalizeReport = ArchiveNormalizeReport;
 
 /** Options for creating TarReader instances. */
 export type TarReaderOptions = {
-  /** Safety profile controlling strict defaults and limits. */
-  profile?: ArchiveProfile;
-  /** Explicit strict-mode override. */
-  isStrict?: boolean;
+  /** Safety preset controlling validation and default resource limits. */
+  safetyProfile?: SafetyProfile;
   /** Resource ceilings for parse/audit/read paths. */
   limits?: ArchiveLimits;
   /** Keep parsed entries cached for repeated access. */
@@ -66,10 +64,6 @@ export type TarReaderOptions = {
 
 /** Options for auditing TAR archives. */
 export type TarAuditOptions = {
-  /** Safety profile controlling strict defaults and limits. */
-  profile?: ArchiveProfile;
-  /** Explicit strict-mode override. */
-  isStrict?: boolean;
   /** Resource ceilings for audit operations. */
   limits?: ArchiveLimits;
   /** Abort signal for audit operations. */

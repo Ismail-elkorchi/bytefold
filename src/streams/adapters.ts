@@ -1,5 +1,4 @@
 import { Readable, Writable } from 'node:stream';
-import type { ReadableStream as NodeReadableStream, WritableStream as NodeWritableStream } from 'node:stream/web';
 
 export function isWebReadable(stream: unknown): stream is ReadableStream<Uint8Array> {
   return !!stream && typeof (stream as ReadableStream<Uint8Array>).getReader === 'function';
@@ -21,12 +20,12 @@ export function toWebWritable(stream: WritableStream<Uint8Array> | NodeJS.Writab
 
 export function toNodeReadable(stream: ReadableStream<Uint8Array> | NodeJS.ReadableStream): Readable {
   if (!isWebReadable(stream)) return stream as Readable;
-  return Readable.fromWeb(stream as unknown as NodeReadableStream) as Readable;
+  return Readable.from(stream);
 }
 
 export function toNodeWritable(stream: WritableStream<Uint8Array> | NodeJS.WritableStream): Writable {
   if (!isWebWritable(stream)) return stream as Writable;
-  return Writable.fromWeb(stream as unknown as NodeWritableStream) as Writable;
+  return Writable.fromWeb(stream);
 }
 
 export function readableFromBytes(data: Uint8Array): ReadableStream<Uint8Array> {

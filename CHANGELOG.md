@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- Replace the separate archive/ZIP/compression profile types with one `SafetyProfile` union: `"compatible" | "strict" | "untrusted"`.
+- Rename reader option `profile` to `safetyProfile`, replace `"compat"` with `"compatible"` and `"agent"` with `"untrusted"`, and remove `isStrict`.
+- Select safety once when opening or constructing a reader. `audit()`, `assertSafe()`, entry-open, and extraction options no longer accept a second safety-profile or strictness override.
+- Simplify public report types:
+  - audit `ok` becomes `isSafe`;
+  - normalization `ok` becomes `isSuccessful`;
+  - summary fields use explicit names such as `entryCount`, `warningCount`, `errorCount`, and `outputEntryCount`;
+  - compression capabilities use `canCompress`, `canDecompress`, and `limitations`.
+- Remove the separately versioned JSON Schema contract: reports and error JSON no longer include `schemaVersion`, `BYTEFOLD_REPORT_SCHEMA_VERSION` and `BytefoldReportSchemaVersion` are removed, and schema files are no longer published.
+- Remove the error JSON `hint` field because it duplicated `message`; error JSON remains available through `toJSON()` with `message` and `context`.
+- Reports are plain JSON-safe objects without report-specific `toJSON()` methods.
+- Remove `ArchiveEntry.raw`, untyped ZIP/TAR option bags, and test-only runtime exports for inspecting resource defaults.
+- `CompressionMethod` is now `number` for registered codecs; `BuiltInCompressionMethod` names the built-in `0 | 8 | 9 | 93` set.
+- `createCompressor()` and `createDecompressor()` now return their real `ReadableWritablePair<Uint8Array, Uint8Array>` shape instead of claiming the returned plain pair is a `TransformStream`.
+
+Migration: choose one `safetyProfile` when creating the reader, replace old report and capability field names with their new names, stop reading `schemaVersion`, consume `message` instead of error `hint`, and use the typed `zip`/`tar` option fields. TypeScript consumers should use the exported report/error types as the structural contract; consumers that previously loaded the published schemas must validate their own application boundary if runtime validation is required. No compatibility aliases are provided during the 0.x alpha.
+
 ### Changed
 
 - require explicit `url.allowHttp` opt-in for insecure `http:` archive URLs in Node, Bun, and Deno adapters; web remains HTTPS-only.
@@ -10,6 +29,11 @@
 - consolidate CI, browser, security, and release workflows around maintained user-facing checks.
 - simplify contributor instructions and issue templates so they ask for user evidence rather than repository-internal paperwork.
 - remove Dependabot configuration and refresh development dependencies and GitHub Actions to their latest releases.
+- enable stricter TypeScript checks for unused declarations, side-effect imports, isolated modules/declarations, and full dependency declaration checking.
+- type JSON values, issue-code unions, and built-in compression methods explicitly.
+- remove the duplicate JSON Schema files, custom test validator, schema packaging policy, and schema-only assertions; retain focused exact-shape and JSON-safety tests.
+- clean library and test output directories before compilation so deleted sources cannot survive as stale package artifacts.
+- remove unnecessary stream, serializer, error, and test-hook casts plus dead fields and XZ debug instrumentation.
 
 ## 0.8.1
 
@@ -143,13 +167,13 @@ Error JSON `context` no longer duplicates top-level keys. The serializer now blo
 
 ### Clarified
 
-- `SPEC.md` now states deterministic precedence rules for `profile` vs `limits` and links directly to the precedence tests.
+- `SPEC.md` now states deterministic precedence rules for `safetyProfile` vs `limits` and links directly to the precedence tests.
 
 ## 0.3.0
 
 ### Breaking changes
 
-Public option fields were renamed to truth-conditional forms to reduce agent/tooling errors.
+Public option fields were renamed to truth-conditional forms to reduce caller errors.
 
 | Old field | New field |
 | --- | --- |

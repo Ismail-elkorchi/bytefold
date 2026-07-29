@@ -1,12 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
 import { ZipReader, ZipWriter, ZipError } from '@ismail-elkorchi/bytefold/node/zip';
 import { HttpRandomAccess } from '../dist/reader/RandomAccess.js';
-import { validateSchema, type JsonSchema } from './schema-validator.js';
-
-const ERROR_SCHEMA = new URL('../schemas/error.schema.json', import.meta.url);
 
 async function buildZip(): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
@@ -121,19 +117,25 @@ test('HttpRandomAccess throws HttpError for range unsupported', async (t) => {
   const server = await startServer(zip, false);
   t.after(() => server.close());
 
-  const schema = JSON.parse(await readFile(ERROR_SCHEMA, 'utf8')) as JsonSchema;
   const reader = new HttpRandomAccess(serverUrl(server));
 
   try {
     await reader.read(0n, 4);
     assert.fail('expected HttpRandomAccess to throw');
   } catch (err) {
-    const error = err as { name?: string; code?: string; toJSON?: () => unknown };
+    const error = err as {
+      name?: string;
+      code?: string;
+      toJSON?: () => { name: string; code: string; message: string; context: Record<string, string> };
+    };
     assert.equal(error.name, 'HttpError');
     assert.equal(error.code, 'HTTP_RANGE_UNSUPPORTED');
     assert.ok(typeof error.toJSON === 'function');
-    const result = validateSchema(schema, error.toJSON());
-    assert.ok(result.ok, result.errors.join('\n'));
+    const json = error.toJSON();
+    assert.equal(json.name, 'HttpError');
+    assert.equal(json.code, 'HTTP_RANGE_UNSUPPORTED');
+    assert.ok(json.message.length > 0);
+    assert.doesNotThrow(() => JSON.stringify(json));
   } finally {
     await reader.close();
   }

@@ -1,16 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { ArchiveError, createArchiveWriter, openArchive } from '@ismail-elkorchi/bytefold';
 import { CompressionError, getCompressionCapabilities } from '@ismail-elkorchi/bytefold/compress';
-import { validateSchema, type JsonSchema } from './schema-validator.js';
 
-const ERROR_SCHEMA = new URL('../schemas/error.schema.json', import.meta.url);
 const encoder = new TextEncoder();
 
 test('support matrix: tar.br requires explicit hint', async (t) => {
   const caps = getCompressionCapabilities();
-  if (!caps.algorithms.brotli.compress || !caps.algorithms.brotli.decompress) {
+  if (!caps.algorithms.brotli.canCompress || !caps.algorithms.brotli.canDecompress) {
     t.skip('brotli not supported');
     return;
   }
@@ -36,20 +33,18 @@ test('support matrix: tar.br requires explicit hint', async (t) => {
   assert.equal(reader.format, 'tar.br');
 });
 
-test('support matrix: capability-gated formats throw typed errors with hints', async (t) => {
+test('support matrix: capability-gated formats throw typed errors with context', async (t) => {
   const caps = getCompressionCapabilities();
   const candidates: Array<{ algorithm: keyof typeof caps.algorithms; format: 'tar.zst' | 'tar.br' | 'tar.gz' }> = [
     { algorithm: 'zstd', format: 'tar.zst' },
     { algorithm: 'brotli', format: 'tar.br' },
     { algorithm: 'gzip', format: 'tar.gz' }
   ];
-  const target = candidates.find((entry) => !caps.algorithms[entry.algorithm].decompress);
+  const target = candidates.find((entry) => !caps.algorithms[entry.algorithm].canDecompress);
   if (!target) {
     t.skip('all compression algorithms available');
     return;
   }
-  const schema = (JSON.parse(await readFile(ERROR_SCHEMA, 'utf8')) as unknown) as JsonSchema;
-
   await assert.rejects(
     async () => {
       await openArchive(new Uint8Array([0x00]), { format: target.format });
@@ -58,9 +53,7 @@ test('support matrix: capability-gated formats throw typed errors with hints', a
       if (!(err instanceof CompressionError)) return false;
       if (err.code !== 'COMPRESSION_UNSUPPORTED_ALGORITHM') return false;
       const json = err.toJSON();
-      const result = validateSchema(schema, json);
-      if (!result.ok) return false;
-      if (!json.hint || typeof json.hint !== 'string') return false;
+      if (!json.message) return false;
       if (!json.context || typeof json.context !== 'object') return false;
       return true;
     }

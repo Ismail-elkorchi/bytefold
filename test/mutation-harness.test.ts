@@ -6,11 +6,8 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { openArchive, ArchiveError, ZipError } from '@ismail-elkorchi/bytefold/node';
 import { CompressionError } from '@ismail-elkorchi/bytefold/compress';
-import { validateSchema, type JsonSchema } from './schema-validator.js';
 
 const FIXTURE_ROOT = new URL('../test/fixtures/', import.meta.url);
-const ERROR_SCHEMA = new URL('../schemas/error.schema.json', import.meta.url);
-const AUDIT_SCHEMA = new URL('../schemas/audit-report.schema.json', import.meta.url);
 
 const MUTATION_SEED = 0x51d0f00d;
 const MAX_MUTATION_CASES = 500;
@@ -31,9 +28,7 @@ const FIXTURES: Fixture[] = [
   { name: 'hello.txt.xz', format: 'xz' }
 ];
 
-test('mutation harness produces typed errors or schema-valid audits across boundaries', { timeout: 60000 }, async () => {
-  const errorSchema = await loadSchema(ERROR_SCHEMA);
-  const auditSchema = await loadSchema(AUDIT_SCHEMA);
+test('mutation harness produces typed errors or JSON-safe audits across boundaries', { timeout: 60000 }, async () => {
   const tempDir = await mkdtemp(path.join(tmpdir(), 'bytefold-mutation-'));
   const server = createRangeServer();
   await server.listen();
@@ -72,17 +67,15 @@ test('mutation harness produces typed errors or schema-valid audits across bound
               signal: budget.signal
             });
           } catch (err) {
-            recordFailure(err, summary.failureCodes, errorSchema);
+            recordFailure(err, summary.failureCodes);
             continue;
           }
 
           try {
             const report = await reader.audit({ signal: budget.signal });
-            const json = toJson(report);
-            const result = validateSchema(auditSchema, json);
-            assert.ok(result.ok, result.errors.join('\n'));
+            assert.doesNotThrow(() => JSON.stringify(report));
           } catch (err) {
-            recordFailure(err, summary.failureCodes, errorSchema);
+            recordFailure(err, summary.failureCodes);
           } finally {
             const close = (reader as { close?: () => Promise<void> }).close;
             if (close) {
@@ -349,21 +342,16 @@ function hashString(value: string): number {
   return hash >>> 0;
 }
 
-async function loadSchema(url: URL): Promise<JsonSchema> {
-  return (JSON.parse(await readFile(url, 'utf8')) as unknown) as JsonSchema;
-}
-
-function recordFailure(err: unknown, failureCodes: Set<string>, errorSchema: JsonSchema): void {
-  assertTypedError(err, errorSchema);
+function recordFailure(err: unknown, failureCodes: Set<string>): void {
+  assertTypedError(err);
   const code = getErrorCode(err);
   if (code) failureCodes.add(code);
 }
 
-function assertTypedError(err: unknown, errorSchema: JsonSchema): void {
+function assertTypedError(err: unknown): void {
   assert.ok(err instanceof ArchiveError || err instanceof CompressionError || err instanceof ZipError);
   const json = (err as ArchiveError | CompressionError | ZipError).toJSON();
-  const result = validateSchema(errorSchema, json);
-  assert.ok(result.ok, result.errors.join('\n'));
+  assert.doesNotThrow(() => JSON.stringify(json));
 }
 
 function getErrorCode(err: unknown): string | null {
@@ -371,14 +359,6 @@ function getErrorCode(err: unknown): string | null {
     return err.code;
   }
   return null;
-}
-
-function toJson(value: unknown): unknown {
-  if (value && typeof value === 'object' && 'toJSON' in value) {
-    const record = value as { toJSON?: () => unknown };
-    if (record.toJSON) return record.toJSON();
-  }
-  return JSON.parse(JSON.stringify(value));
 }
 
 function printSummary(summary: {

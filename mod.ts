@@ -13,10 +13,10 @@
  * import { openArchive } from "./mod.ts";
  *
  * export async function auditArchive(bytes: Uint8Array): Promise<boolean> {
- *   const reader = await openArchive(bytes, { profile: "agent" });
- *   const report = await reader.audit({ profile: "agent" });
- *   if (!report.ok) return false;
- *   await reader.assertSafe({ profile: "agent" });
+ *   const reader = await openArchive(bytes, { safetyProfile: "untrusted" });
+ *   const report = await reader.audit();
+ *   if (!report.isSafe) return false;
+ *   await reader.assertSafe();
  *   return true;
  * }
  * ```

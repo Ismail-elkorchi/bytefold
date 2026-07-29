@@ -1,5 +1,5 @@
 import { readUint16LE, readUint32LE, readUint64LE } from '../binary.js';
-import { ZipError, ZipWarning } from '../errors.js';
+import { ZipError, type ZipWarning } from '../errors.js';
 import { throwIfAborted } from '../abort.js';
 import type { RandomAccess } from './RandomAccess.js';
 

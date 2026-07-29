@@ -9,7 +9,7 @@ import type {
   ArchiveLimits,
   ArchiveNormalizeReport,
   ArchiveOpenOptions,
-  ArchiveProfile
+  SafetyProfile
 } from './types.js';
 import { throwIfAborted } from '../abort.js';
 import { readAllBytes } from '../streams/buffer.js';
@@ -23,10 +23,8 @@ import { crc32 } from '../crc32.js';
 import { BlobRandomAccess } from '../reader/RandomAccess.js';
 import { ZipReader } from '../reader/ZipReader.js';
 import { ZipWriter } from '../writer/ZipWriter.js';
-import { BYTEFOLD_REPORT_SCHEMA_VERSION } from '../reportSchema.js';
 import type {
   ZipAuditOptions,
-  ZipProfile,
   ZipReaderOptions,
   ZipReaderOpenOptions,
   ZipWriterAddOptions,
@@ -42,7 +40,7 @@ import type {
   TarWriterOptions
 } from '../tar/types.js';
 import type { CompressionAlgorithm } from '../compress/types.js';
-import { AGENT_RESOURCE_LIMITS, DEFAULT_RESOURCE_LIMITS } from '../limits.js';
+import { UNTRUSTED_RESOURCE_LIMITS, DEFAULT_RESOURCE_LIMITS } from '../limits.js';
 import { resolveXzDictionaryLimit, resolveXzIndexLimits } from './xzPreflight.js';
 import { isZipSignature, preflightZip, resolveZipPreflightLimits, shouldPreflightZip } from './zipPreflight.js';
 import { decodeNullTerminatedUtf8 } from '../binary.js';
@@ -57,7 +55,7 @@ export type ArchiveReader = {
   entries(): AsyncGenerator<ArchiveEntry>;
   /** Run a non-mutating safety/structure audit. */
   audit(options?: ArchiveAuditOptions): Promise<ArchiveAuditReport>;
-  /** Throw on any error-severity issue under the selected profile. */
+  /** Throw when the archive does not satisfy the reader's safety profile. */
   assertSafe(options?: ArchiveAuditOptions): Promise<void>;
   /** Rewrite archive output deterministically when supported by the format. */
   normalizeToWritable?(
@@ -99,9 +97,9 @@ type PreflightResourceInfo = {
   requiredDictionaryBytes?: number;
   requiredIndexRecords?: number;
   requiredIndexBytes?: number;
-  preflightComplete?: boolean;
-  preflightBlockHeaders?: number;
-  preflightBlockLimit?: number;
+  isComplete?: boolean;
+  requiredBlockHeaderCount?: number;
+  blockHeaderLimit?: number;
 };
 
 type ZipDetectionInfo = {
@@ -117,14 +115,10 @@ type ArchiveOpenOptionsInternal = ArchiveOpenOptions & {
 };
 
 const DEFAULT_LIMITS: Required<ArchiveLimits> = DEFAULT_RESOURCE_LIMITS;
-const AGENT_LIMITS: Required<ArchiveLimits> = AGENT_RESOURCE_LIMITS;
+const UNTRUSTED_LIMITS: Required<ArchiveLimits> = UNTRUSTED_RESOURCE_LIMITS;
 
 /** Options for auditing archives opened via openArchive(). */
 export type ArchiveAuditOptions = {
-  /** Safety profile used for issue policy defaults. */
-  profile?: ArchiveProfile;
-  /** Explicit strict-mode override. */
-  isStrict?: boolean;
   /** Resource ceilings used during audit/open checks. */
   limits?: ArchiveLimits;
   /** Abort signal for long-running audit operations. */
@@ -151,9 +145,9 @@ export type ArchiveInput = Uint8Array | ArrayBuffer | ReadableStream<Uint8Array>
  * ```ts
  * import { openArchive } from "../../mod.ts";
  *
- * const reader = await openArchive(bytes, { profile: "agent" });
- * const report = await reader.audit({ profile: "agent" });
- * if (!report.ok) throw new Error("Unsafe archive");
+ * const reader = await openArchive(bytes, { safetyProfile: "untrusted" });
+ * const report = await reader.audit();
+ * if (!report.isSafe) throw new Error("Unsafe archive");
  * ```
  */
 export async function openArchive(input: ArchiveInput, options?: ArchiveOpenOptions): Promise<ArchiveReader> {
@@ -164,7 +158,6 @@ export async function openArchive(input: ArchiveInput, options?: ArchiveOpenOpti
     const notes = detection?.notes ?? ['Format inferred from magic bytes'];
     const confidence = detection?.confidence ?? 'high';
     const openOptions: ZipReaderOpenOptions = {
-      ...(options?.isStrict !== undefined ? { isStrict: options.isStrict } : {}),
       ...(options?.password !== undefined ? { password: options.password } : {}),
       ...(options?.signal ? { signal: options.signal } : {})
     };
@@ -253,17 +246,8 @@ function buildZipDetection(
   return { inputKind, confidence: 'high', notes: ['Format inferred from magic bytes'] };
 }
 
-function resolveArchiveProfileDefaults(profile: ArchiveProfile): {
-  strict: boolean;
-  limits: Required<ArchiveLimits>;
-} {
-  if (profile === 'compat') {
-    return { strict: false, limits: DEFAULT_LIMITS };
-  }
-  if (profile === 'agent') {
-    return { strict: true, limits: AGENT_LIMITS };
-  }
-  return { strict: true, limits: DEFAULT_LIMITS };
+function defaultLimitsForSafetyProfile(safetyProfile: SafetyProfile): Required<ArchiveLimits> {
+  return safetyProfile === 'untrusted' ? UNTRUSTED_LIMITS : DEFAULT_LIMITS;
 }
 
 function normalizeArchiveLimits(
@@ -294,35 +278,28 @@ function normalizeArchiveLimits(
   };
 }
 
-function resolveArchiveReaderSettings(options?: {
-  profile?: ArchiveProfile;
-  isStrict?: boolean;
-  limits?: ArchiveLimits;
-}): {
-  profile: ArchiveProfile;
-  strict: boolean;
+type ArchiveReaderSettings = {
+  safetyProfile: SafetyProfile;
   limits: Required<ArchiveLimits>;
-} {
-  const profile = options?.profile ?? 'strict';
-  const defaults = resolveArchiveProfileDefaults(profile);
+};
+
+function resolveArchiveReaderSettings(options?: ArchiveOpenOptions): ArchiveReaderSettings {
+  const safetyProfile = options?.safetyProfile ?? 'strict';
   return {
-    profile,
-    strict: options?.isStrict ?? defaults.strict,
-    limits: normalizeArchiveLimits(options?.limits, defaults.limits)
+    safetyProfile,
+    limits: normalizeArchiveLimits(options?.limits, defaultLimitsForSafetyProfile(safetyProfile))
   };
 }
 
 function resolveZipStrict(options?: ArchiveOpenOptions): boolean {
-  const profile = options?.profile ?? 'strict';
-  const strictDefault = profile === 'compat' ? false : true;
-  return options?.isStrict ?? strictDefault;
+  const safetyProfile = options?.safetyProfile ?? 'strict';
+  return safetyProfile !== 'compatible';
 }
 
 function buildZipReaderOptions(options?: ArchiveOpenOptions): ZipReaderOptions {
   const zipOptions: ZipReaderOptions = { ...(options?.zip ?? {}) };
-  const profile = options?.profile;
-  if (profile !== undefined) zipOptions.profile = profile as ZipProfile;
-  if (options?.isStrict !== undefined) zipOptions.isStrict = options.isStrict;
+  const safetyProfile = options?.safetyProfile;
+  if (safetyProfile !== undefined) zipOptions.safetyProfile = safetyProfile;
   if (options?.limits !== undefined) zipOptions.limits = options.limits;
   if (options?.password !== undefined) zipOptions.password = options.password;
   return zipOptions;
@@ -335,7 +312,7 @@ async function openZipFromRandomAccess(
   filename?: string
 ): Promise<ArchiveReader> {
   try {
-    const limits = resolveZipPreflightLimits(options?.limits, options?.profile);
+    const limits = resolveZipPreflightLimits(options?.limits, options?.safetyProfile);
     await preflightZip(reader, {
       strict: resolveZipStrict(options),
       limits,
@@ -435,7 +412,7 @@ export function createArchiveWriter(
 function ensureCompressionWriteSupported(algorithm: CompressionAlgorithm): void {
   const caps = getCompressionCapabilities();
   const support = caps.algorithms[algorithm];
-  if (!support || !support.compress) {
+  if (!support?.canCompress) {
     throw new CompressionError(
       'COMPRESSION_UNSUPPORTED_ALGORITHM',
       `Compression algorithm ${algorithm} is not supported in this runtime`,
@@ -551,14 +528,12 @@ async function openWithFormat(
   const resolved = resolveArchiveReaderSettings(options);
   if (format === 'zip') {
     const zipOptions: ZipReaderOptions = { ...(options?.zip ?? {}) };
-    const profile = options?.profile;
-    if (profile !== undefined) zipOptions.profile = profile as ZipProfile;
-    if (options?.isStrict !== undefined) zipOptions.isStrict = options.isStrict;
+    const safetyProfile = options?.safetyProfile;
+    if (safetyProfile !== undefined) zipOptions.safetyProfile = safetyProfile;
     if (options?.limits !== undefined) zipOptions.limits = options.limits;
     if (options?.password !== undefined) zipOptions.password = options.password;
     const reader = await ZipReader.fromUint8Array(data, zipOptions);
     const openOptions: ZipReaderOpenOptions = {
-      ...(options?.isStrict !== undefined ? { isStrict: options.isStrict } : {}),
       ...(options?.password !== undefined ? { password: options.password } : {}),
       ...(options?.signal ? { signal: options.signal } : {})
     };
@@ -570,17 +545,11 @@ async function openWithFormat(
   }
   if (format === 'tar') {
     const tarOptions: TarReaderOptions = { ...(options?.tar ?? {}) };
-    if (options?.profile !== undefined) tarOptions.profile = options.profile;
-    if (options?.isStrict !== undefined) tarOptions.isStrict = options.isStrict;
+    if (options?.safetyProfile !== undefined) tarOptions.safetyProfile = options.safetyProfile;
     if (options?.limits !== undefined) tarOptions.limits = options.limits;
     const reader = await TarReader.fromUint8Array(data, tarOptions);
-    const auditDefaults: TarAuditOptions = {
-      ...(options?.profile !== undefined ? { profile: options.profile } : {}),
-      ...(options?.isStrict !== undefined ? { isStrict: options.isStrict } : {}),
-      ...(options?.limits !== undefined ? { limits: options.limits } : {})
-    };
     return {
-      reader: new TarArchiveReader(reader, Object.keys(auditDefaults).length > 0 ? auditDefaults : undefined, 'tar'),
+      reader: new TarArchiveReader(reader, resolved, 'tar'),
       format: 'tar',
       notes
     };
@@ -589,8 +558,7 @@ async function openWithFormat(
     const header = parseGzipHeader(data);
     const gzipOptions: ArchiveOpenOptions = {
       ...(options ?? {}),
-      profile: resolved.profile,
-      isStrict: resolved.strict,
+      safetyProfile: resolved.safetyProfile,
       limits: resolved.limits
     };
     const decompressed = await gunzipToBytes(data, gzipOptions);
@@ -599,16 +567,14 @@ async function openWithFormat(
         notes.push('TAR layer detected inside gzip payload');
       }
       const tarOptions: TarReaderOptions = {
-        ...(options?.profile !== undefined ? { profile: options.profile } : {}),
-        ...(options?.isStrict !== undefined ? { isStrict: options.isStrict } : {}),
+        ...(options?.safetyProfile !== undefined ? { safetyProfile: options.safetyProfile } : {}),
         ...(options?.limits !== undefined ? { limits: options.limits } : {})
       };
       const tarReader = await TarReader.fromUint8Array(decompressed, tarOptions);
-      const auditDefaults: TarAuditOptions = { ...tarOptions };
       return {
         reader: new TarArchiveReader(
           tarReader,
-          Object.keys(auditDefaults).length > 0 ? auditDefaults : undefined,
+          resolved,
           'tgz'
         ),
         format: 'tgz',
@@ -617,11 +583,7 @@ async function openWithFormat(
     }
     const name = inferGzipEntryName(header, options?.filename);
     return {
-      reader: new GzipArchiveReader(decompressed, header, name, {
-        profile: resolved.profile,
-        strict: resolved.strict,
-        limits: resolved.limits
-      }),
+      reader: new GzipArchiveReader(decompressed, header, name, resolved),
       format: 'gz',
       notes
     };
@@ -633,16 +595,14 @@ async function openWithFormat(
         notes.push('TAR layer detected inside zstd payload');
       }
       const tarOptions: TarReaderOptions = {
-        ...(options?.profile !== undefined ? { profile: options.profile } : {}),
-        ...(options?.isStrict !== undefined ? { isStrict: options.isStrict } : {}),
+        ...(options?.safetyProfile !== undefined ? { safetyProfile: options.safetyProfile } : {}),
         ...(options?.limits !== undefined ? { limits: options.limits } : {})
       };
       const tarReader = await TarReader.fromUint8Array(decompressed, tarOptions);
-      const auditDefaults: TarAuditOptions = { ...tarOptions };
       return {
         reader: new TarArchiveReader(
           tarReader,
-          Object.keys(auditDefaults).length > 0 ? auditDefaults : undefined,
+          resolved,
           'tar.zst'
         ),
         format: 'tar.zst',
@@ -651,11 +611,7 @@ async function openWithFormat(
     }
     const name = inferZstdEntryName(options?.filename);
     return {
-      reader: new CompressedArchiveReader(decompressed, 'zstd', name, undefined, {
-        profile: resolved.profile,
-        strict: resolved.strict,
-        limits: resolved.limits
-      }),
+      reader: new CompressedArchiveReader(decompressed, 'zstd', name, undefined, resolved),
       format: 'zst',
       notes
     };
@@ -667,16 +623,14 @@ async function openWithFormat(
         notes.push('TAR layer detected inside brotli payload');
       }
       const tarOptions: TarReaderOptions = {
-        ...(options?.profile !== undefined ? { profile: options.profile } : {}),
-        ...(options?.isStrict !== undefined ? { isStrict: options.isStrict } : {}),
+        ...(options?.safetyProfile !== undefined ? { safetyProfile: options.safetyProfile } : {}),
         ...(options?.limits !== undefined ? { limits: options.limits } : {})
       };
       const tarReader = await TarReader.fromUint8Array(decompressed, tarOptions);
-      const auditDefaults: TarAuditOptions = { ...tarOptions };
       return {
         reader: new TarArchiveReader(
           tarReader,
-          Object.keys(auditDefaults).length > 0 ? auditDefaults : undefined,
+          resolved,
           'tar.br'
         ),
         format: 'tar.br',
@@ -685,11 +639,7 @@ async function openWithFormat(
     }
     const name = inferBrotliEntryName(options?.filename);
     return {
-      reader: new CompressedArchiveReader(decompressed, 'brotli', name, undefined, {
-        profile: resolved.profile,
-        strict: resolved.strict,
-        limits: resolved.limits
-      }),
+      reader: new CompressedArchiveReader(decompressed, 'brotli', name, undefined, resolved),
       format: 'br',
       notes
     };
@@ -701,27 +651,25 @@ async function openWithFormat(
         ? {
             algorithm: 'bzip2',
             requiredBlockSize: size,
-            preflightComplete: false
+            isComplete: false
           }
         : undefined;
     })();
-    enforceResourceLimits(preflight, resolved.limits, resolved.profile);
+    enforceResourceLimits(preflight, resolved.limits, resolved.safetyProfile);
     const decompressed = await decompressToBytes(data, 'bzip2', options);
     if (format === 'tar.bz2' || detectFormat(decompressed) === 'tar') {
       if (format !== 'tar.bz2') {
         notes.push('TAR layer detected inside bzip2 payload');
       }
       const tarOptions: TarReaderOptions = {
-        ...(options?.profile !== undefined ? { profile: options.profile } : {}),
-        ...(options?.isStrict !== undefined ? { isStrict: options.isStrict } : {}),
+        ...(options?.safetyProfile !== undefined ? { safetyProfile: options.safetyProfile } : {}),
         ...(options?.limits !== undefined ? { limits: options.limits } : {})
       };
       const tarReader = await TarReader.fromUint8Array(decompressed, tarOptions);
-      const auditDefaults: TarAuditOptions = { ...tarOptions };
       return {
         reader: new TarArchiveReader(
           tarReader,
-          Object.keys(auditDefaults).length > 0 ? auditDefaults : undefined,
+          resolved,
           'tar.bz2',
           preflight
         ),
@@ -731,24 +679,20 @@ async function openWithFormat(
     }
     const name = inferBzip2EntryName(options?.filename);
     return {
-      reader: new CompressedArchiveReader(decompressed, 'bzip2', name, preflight, {
-        profile: resolved.profile,
-        strict: resolved.strict,
-        limits: resolved.limits
-      }),
+      reader: new CompressedArchiveReader(decompressed, 'bzip2', name, preflight, resolved),
       format: 'bz2',
       notes
     };
   }
   if (format === 'xz' || format === 'tar.xz') {
-    const profile = resolved.profile;
+    const safetyProfile = resolved.safetyProfile;
     const checkType = readXzCheckType(data);
-    if (checkType !== undefined && !isSupportedXzCheck(checkType) && profile === 'compat') {
-      notes.push(`XZ check type ${formatXzCheck(checkType)} is not verified in compat profile`);
+    if (checkType !== undefined && !isSupportedXzCheck(checkType) && safetyProfile === 'compatible') {
+      notes.push(`XZ check type ${formatXzCheck(checkType)} is not verified in compatible safety profile`);
     }
     const seekablePreflight = internalOptions?.__preflight;
     const preflight: PreflightResourceInfo | undefined = (() => {
-      const indexLimits = resolveXzIndexLimits(resolved.limits, profile);
+      const indexLimits = resolveXzIndexLimits(resolved.limits, safetyProfile);
       const scan = scanXzResourceRequirements(data, {
         ...(options?.signal ? { signal: options.signal } : {}),
         maxIndexBytes: indexLimits.maxIndexBytes,
@@ -761,36 +705,34 @@ async function openWithFormat(
           requiredIndexRecords: scan.requiredIndexRecords,
           requiredIndexBytes: scan.requiredIndexBytes
         };
-        if (seekablePreflight?.preflightComplete === false) {
-          merged.preflightComplete = false;
-          if (seekablePreflight.preflightBlockHeaders !== undefined) {
-            merged.preflightBlockHeaders = seekablePreflight.preflightBlockHeaders;
+        if (seekablePreflight?.isComplete === false) {
+          merged.isComplete = false;
+          if (seekablePreflight.requiredBlockHeaderCount !== undefined) {
+            merged.requiredBlockHeaderCount = seekablePreflight.requiredBlockHeaderCount;
           }
-          if (seekablePreflight.preflightBlockLimit !== undefined) {
-            merged.preflightBlockLimit = seekablePreflight.preflightBlockLimit;
+          if (seekablePreflight.blockHeaderLimit !== undefined) {
+            merged.blockHeaderLimit = seekablePreflight.blockHeaderLimit;
           }
         }
         return merged;
       }
       return seekablePreflight;
     })();
-    enforceResourceLimits(preflight, resolved.limits, profile);
+    enforceResourceLimits(preflight, resolved.limits, safetyProfile);
     const decompressed = await decompressToBytes(data, 'xz', options);
     if (format === 'tar.xz' || detectFormat(decompressed) === 'tar') {
       if (format !== 'tar.xz') {
         notes.push('TAR layer detected inside xz payload');
       }
       const tarOptions: TarReaderOptions = {
-        ...(options?.profile !== undefined ? { profile: options.profile } : {}),
-        ...(options?.isStrict !== undefined ? { isStrict: options.isStrict } : {}),
+        ...(options?.safetyProfile !== undefined ? { safetyProfile: options.safetyProfile } : {}),
         ...(options?.limits !== undefined ? { limits: options.limits } : {})
       };
       const tarReader = await TarReader.fromUint8Array(decompressed, tarOptions);
-      const auditDefaults: TarAuditOptions = { ...tarOptions };
       return {
         reader: new TarArchiveReader(
           tarReader,
-          Object.keys(auditDefaults).length > 0 ? auditDefaults : undefined,
+          resolved,
           'tar.xz',
           preflight
         ),
@@ -800,11 +742,7 @@ async function openWithFormat(
     }
     const name = inferXzEntryName(options?.filename);
     return {
-      reader: new CompressedArchiveReader(decompressed, 'xz', name, preflight, {
-        profile: resolved.profile,
-        strict: resolved.strict,
-        limits: resolved.limits
-      }),
+      reader: new CompressedArchiveReader(decompressed, 'xz', name, preflight, resolved),
       format: 'xz',
       notes
     };
@@ -873,7 +811,7 @@ function resolveBzip2BlockLimit(limits?: ArchiveLimits): number {
 function resolveResourceLimitIssue(
   preflight: PreflightResourceInfo | undefined,
   limits?: ArchiveLimits,
-  profile?: ArchiveProfile
+  safetyProfile?: SafetyProfile
 ): ResourceLimitIssue | null {
   if (!preflight) return null;
   if (preflight.algorithm === 'bzip2' && preflight.requiredBlockSize !== undefined) {
@@ -897,7 +835,7 @@ function resolveResourceLimitIssue(
     return null;
   }
   if (preflight.algorithm === 'xz') {
-    const indexLimits = resolveXzIndexLimits(limits, profile);
+    const indexLimits = resolveXzIndexLimits(limits, safetyProfile);
     if (
       preflight.requiredIndexRecords !== undefined &&
       preflight.requiredIndexRecords > indexLimits.maxIndexRecords
@@ -934,7 +872,7 @@ function resolveResourceLimitIssue(
       };
     }
     if (preflight.requiredDictionaryBytes !== undefined) {
-      const limit = resolveXzDictionaryLimit(limits, profile);
+      const limit = resolveXzDictionaryLimit(limits, safetyProfile);
       if (BigInt(preflight.requiredDictionaryBytes) > limit) {
         const context = {
           algorithm: 'xz',
@@ -959,9 +897,9 @@ function resolveResourceLimitIssue(
 function enforceResourceLimits(
   preflight: PreflightResourceInfo | undefined,
   limits?: ArchiveLimits,
-  profile?: ArchiveProfile
+  safetyProfile?: SafetyProfile
 ): void {
-  const violation = resolveResourceLimitIssue(preflight, limits, profile);
+  const violation = resolveResourceLimitIssue(preflight, limits, safetyProfile);
   if (!violation || !preflight) return;
   throw new CompressionError('COMPRESSION_RESOURCE_LIMIT', violation.issue.message, {
     algorithm: preflight.algorithm,
@@ -973,21 +911,22 @@ function appendResourceLimitIssue(
   report: ArchiveAuditReport,
   preflight: PreflightResourceInfo | undefined,
   limits?: ArchiveLimits,
-  profile?: ArchiveProfile
+  safetyProfile?: SafetyProfile
 ): ArchiveAuditReport {
-  const violation = resolveResourceLimitIssue(preflight, limits, profile);
+  const violation = resolveResourceLimitIssue(preflight, limits, safetyProfile);
   if (!violation) return report;
   report.issues.push(violation.issue);
-  report.summary.errors += 1;
-  report.ok = false;
+  report.summary.errorCount += 1;
+  report.isSafe = false;
   return report;
 }
 
 function appendResourcePreflightIssue(
   report: ArchiveAuditReport,
-  preflight: PreflightResourceInfo | undefined
+  preflight: PreflightResourceInfo | undefined,
+  safetyProfile: SafetyProfile
 ): ArchiveAuditReport {
-  if (!preflight || preflight.preflightComplete !== false) return report;
+  if (!preflight || preflight.isComplete !== false) return report;
   const context: Record<string, string> = { algorithm: preflight.algorithm };
   let severity: ArchiveIssueSeverity = 'warning';
   let message = 'Resource preflight is incomplete';
@@ -996,11 +935,11 @@ function appendResourcePreflightIssue(
   } else if (preflight.algorithm === 'xz') {
     severity = 'info';
     message = 'Resource preflight did not scan all XZ block headers';
-    if (preflight.preflightBlockHeaders !== undefined) {
-      context.requiredBlockHeaders = String(preflight.preflightBlockHeaders);
+    if (preflight.requiredBlockHeaderCount !== undefined) {
+      context['requiredBlockHeaders'] = String(preflight.requiredBlockHeaderCount);
     }
-    if (preflight.preflightBlockLimit !== undefined) {
-      context.limitBlockHeaders = String(preflight.preflightBlockLimit);
+    if (preflight.blockHeaderLimit !== undefined) {
+      context['limitBlockHeaders'] = String(preflight.blockHeaderLimit);
     }
   }
   report.issues.push({
@@ -1009,7 +948,10 @@ function appendResourcePreflightIssue(
     message,
     details: context
   });
-  if (severity === 'warning') report.summary.warnings += 1;
+  if (severity === 'warning') {
+    report.summary.warningCount += 1;
+    if (safetyProfile === 'untrusted') report.isSafe = false;
+  }
   return report;
 }
 
@@ -1255,7 +1197,6 @@ function buildDetectionReport(
       detected.layers = [];
   }
   return {
-    schemaVersion: BYTEFOLD_REPORT_SCHEMA_VERSION,
     inputKind,
     detected,
     confidence,
@@ -1362,7 +1303,7 @@ async function decompressToBytes(
     ...(limits?.maxXzBufferedBytes !== undefined ? { maxBufferedInputBytes: limits.maxXzBufferedBytes } : {}),
     ...(limits?.maxBzip2BlockSize !== undefined ? { maxBzip2BlockSize: limits.maxBzip2BlockSize } : {}),
     ...(limits ? { limits } : {}),
-    profile: settings.profile
+    safetyProfile: settings.safetyProfile
   });
   const stream = readableFromBytes(data).pipeThrough(transform);
   const readOptions: { signal?: AbortSignal; maxBytes?: bigint | number } = {};
@@ -1475,45 +1416,29 @@ class ZipArchiveReader implements ArchiveReader {
         isDirectory: entry.isDirectory,
         isSymlink: entry.isSymlink,
         mtime: entry.mtime,
-        open: () => this.reader.open(entry, this.openOptions),
-        raw: entry
+        open: () => this.reader.open(entry, this.openOptions)
       };
     }
   }
 
   async audit(options?: ArchiveAuditOptions): Promise<ArchiveAuditReport> {
-    const profile = options?.profile;
     const zipOptions: ZipAuditOptions = {
-      ...(profile !== undefined ? { profile: profile as ZipProfile } : {}),
-      ...(options?.isStrict !== undefined ? { isStrict: options.isStrict } : {}),
       ...(options?.limits !== undefined ? { limits: options.limits } : {}),
       ...(options?.signal ? { signal: options.signal } : {})
     };
     const report = await this.reader.audit(zipOptions);
     const archiveReport: ArchiveAuditReport = {
-      schemaVersion: BYTEFOLD_REPORT_SCHEMA_VERSION,
-      ok: report.ok,
+      isSafe: report.isSafe,
       summary: {
-        entries: report.summary.entries,
-        warnings: report.summary.warnings,
-        errors: report.summary.errors,
-        ...(report.summary.trailingBytes !== undefined ? { totalBytes: report.summary.trailingBytes } : {})
+        entryCount: report.summary.entryCount,
+        warningCount: report.summary.warningCount,
+        errorCount: report.summary.errorCount,
+        ...(report.summary.trailingByteCount !== undefined
+          ? { totalByteCount: report.summary.trailingByteCount }
+          : {})
       },
-      issues: report.issues.map((issue) => ({
-        code: issue.code,
-        severity: issue.severity,
-        message: issue.message,
-        ...(issue.entryName ? { entryName: issue.entryName } : {}),
-        ...(issue.offset !== undefined ? { offset: issue.offset.toString() } : {}),
-        ...(issue.details ? { details: sanitizeDetails(issue.details) as Record<string, unknown> } : {})
-      }))
+      issues: report.issues
     };
-    archiveReport.toJSON = () => ({
-      schemaVersion: archiveReport.schemaVersion,
-      ok: archiveReport.ok,
-      summary: archiveReport.summary,
-      issues: archiveReport.issues
-    });
     return archiveReport;
   }
 
@@ -1522,10 +1447,7 @@ class ZipArchiveReader implements ArchiveReader {
   }
 
   async assertSafe(options?: ArchiveAuditOptions): Promise<void> {
-    const profile = options?.profile;
     const auditOptions: ZipAuditOptions = {
-      ...(profile !== undefined ? { profile: profile as ZipProfile } : {}),
-      ...(options?.isStrict !== undefined ? { isStrict: options.isStrict } : {}),
       ...(options?.limits !== undefined ? { limits: options.limits } : {}),
       ...(options?.signal ? { signal: options.signal } : {})
     };
@@ -1542,31 +1464,17 @@ class ZipArchiveReader implements ArchiveReader {
     };
     const report = await this.reader.normalizeToWritable(writable, normalizeOptions);
     const archiveReport: ArchiveNormalizeReport = {
-      schemaVersion: BYTEFOLD_REPORT_SCHEMA_VERSION,
-      ok: report.ok,
+      isSuccessful: report.isSuccessful,
       summary: {
-        entries: report.summary.entries,
-        outputEntries: report.summary.outputEntries,
-        droppedEntries: report.summary.droppedEntries,
-        renamedEntries: report.summary.renamedEntries,
-        warnings: report.summary.warnings,
-        errors: report.summary.errors
+        entryCount: report.summary.entryCount,
+        outputEntryCount: report.summary.outputEntryCount,
+        droppedEntryCount: report.summary.droppedEntryCount,
+        renamedEntryCount: report.summary.renamedEntryCount,
+        warningCount: report.summary.warningCount,
+        errorCount: report.summary.errorCount
       },
-      issues: report.issues.map((issue) => ({
-        code: issue.code,
-        severity: issue.severity,
-        message: issue.message,
-        ...(issue.entryName ? { entryName: issue.entryName } : {}),
-        ...(issue.offset !== undefined ? { offset: issue.offset.toString() } : {}),
-        ...(issue.details ? { details: sanitizeDetails(issue.details) as Record<string, unknown> } : {})
-      }))
+      issues: report.issues
     };
-    archiveReport.toJSON = () => ({
-      schemaVersion: archiveReport.schemaVersion,
-      ok: archiveReport.ok,
-      summary: archiveReport.summary,
-      issues: archiveReport.issues
-    });
     return archiveReport;
   }
 }
@@ -1575,7 +1483,7 @@ class TarArchiveReader implements ArchiveReader {
   detection?: ArchiveDetectionReport;
   constructor(
     private readonly reader: TarReader,
-    private readonly auditDefaults?: TarAuditOptions,
+    private readonly settings: ArchiveReaderSettings,
     public format: ArchiveFormat = 'tar',
     private readonly preflight?: PreflightResourceInfo
   ) {}
@@ -1588,8 +1496,7 @@ class TarArchiveReader implements ArchiveReader {
         size: entry.size,
         isDirectory: entry.isDirectory,
         isSymlink: entry.isSymlink,
-        open: () => this.reader.open(entry),
-        raw: entry
+        open: () => this.reader.open(entry)
       };
       if (entry.mtime) archiveEntry.mtime = entry.mtime;
       if (entry.mode !== undefined) archiveEntry.mode = entry.mode;
@@ -1601,23 +1508,19 @@ class TarArchiveReader implements ArchiveReader {
   }
 
   async audit(options?: ArchiveAuditOptions): Promise<ArchiveAuditReport> {
-    const profile = options?.profile ?? this.auditDefaults?.profile;
-    const isStrict = options?.isStrict ?? this.auditDefaults?.isStrict;
-    const limits = options?.limits ?? this.auditDefaults?.limits;
+    const limits = normalizeArchiveLimits(options?.limits, this.settings.limits);
     const tarOptions: TarAuditOptions = {
-      ...(profile !== undefined ? { profile } : {}),
-      ...(isStrict !== undefined ? { isStrict } : {}),
-      ...(limits !== undefined ? { limits } : {}),
+      limits,
       ...(options?.signal ? { signal: options.signal } : {})
     };
     const report = await this.reader.audit(tarOptions);
-    appendResourcePreflightIssue(report, this.preflight);
-    return appendResourceLimitIssue(report, this.preflight, limits, profile);
+    appendResourcePreflightIssue(report, this.preflight, this.settings.safetyProfile);
+    return appendResourceLimitIssue(report, this.preflight, limits, this.settings.safetyProfile);
   }
 
   async assertSafe(options?: ArchiveAuditOptions): Promise<void> {
     const report = await this.audit(options);
-    if (!report.ok) {
+    if (!report.isSafe) {
       throw new ArchiveError('ARCHIVE_AUDIT_FAILED', 'TAR audit failed');
     }
   }
@@ -1626,8 +1529,8 @@ class TarArchiveReader implements ArchiveReader {
     writable: WritableStream<Uint8Array>,
     options?: ArchiveNormalizeOptions
   ): Promise<ArchiveNormalizeReport> {
-    const limits = options?.limits ?? this.auditDefaults?.limits;
-    enforceResourceLimits(this.preflight, limits, this.auditDefaults?.profile);
+    const limits = normalizeArchiveLimits(options?.limits, this.settings.limits);
+    enforceResourceLimits(this.preflight, limits, this.settings.safetyProfile);
     const tarOptions: TarNormalizeOptions = {
       ...(options?.isDeterministic !== undefined ? { isDeterministic: options.isDeterministic } : {}),
       ...(options?.signal ? { signal: options.signal } : {}),
@@ -1646,11 +1549,7 @@ class GzipArchiveReader implements ArchiveReader {
     private readonly data: Uint8Array,
     header: GzipHeader,
     name: string,
-    private readonly auditDefaults?: {
-      profile: ArchiveProfile;
-      strict: boolean;
-      limits: Required<ArchiveLimits>;
-    }
+    private readonly settings: ArchiveReaderSettings
   ) {
     const entry: ArchiveEntry = {
       format: 'gz',
@@ -1668,34 +1567,17 @@ class GzipArchiveReader implements ArchiveReader {
     yield this.entry;
   }
 
-  private resolveAuditSettings(options?: ArchiveAuditOptions): {
-    profile: ArchiveProfile;
-    strict: boolean;
-    limits: Required<ArchiveLimits>;
-  } {
-    const profile = options?.profile ?? this.auditDefaults?.profile ?? 'strict';
-    const defaults =
-      this.auditDefaults && profile === this.auditDefaults.profile
-        ? { strict: this.auditDefaults.strict, limits: this.auditDefaults.limits }
-        : resolveArchiveProfileDefaults(profile);
-    return {
-      profile,
-      strict: options?.isStrict ?? defaults.strict,
-      limits: normalizeArchiveLimits(options?.limits, defaults.limits)
-    };
-  }
-
   async audit(options?: ArchiveAuditOptions): Promise<ArchiveAuditReport> {
-    const settings = this.resolveAuditSettings(options);
+    const limits = normalizeArchiveLimits(options?.limits, this.settings.limits);
     const issues: ArchiveAuditReport['issues'] = [];
     const summary: ArchiveAuditReport['summary'] = {
-      entries: 1,
-      warnings: 0,
-      errors: 0
+      entryCount: 1,
+      warningCount: 0,
+      errorCount: 0
     };
     const totalBytes = this.entry.size > BigInt(Number.MAX_SAFE_INTEGER) ? undefined : Number(this.entry.size);
-    if (totalBytes !== undefined) summary.totalBytes = totalBytes;
-    const maxTotal = settings.limits.maxTotalDecompressedBytes;
+    if (totalBytes !== undefined) summary.totalByteCount = totalBytes;
+    const maxTotal = limits.maxTotalDecompressedBytes;
     if (maxTotal !== undefined && this.entry.size > BigInt(maxTotal)) {
       issues.push({
         code: 'GZIP_LIMIT_EXCEEDED',
@@ -1703,26 +1585,26 @@ class GzipArchiveReader implements ArchiveReader {
         message: 'Uncompressed size exceeds limit',
         entryName: this.entry.name
       });
-      summary.errors += 1;
+      summary.errorCount += 1;
     }
     const pathIssues = entryPathIssues(this.entry.name);
     for (const issue of pathIssues) {
       issues.push(issue);
-      if (issue.severity === 'warning') summary.warnings += 1;
-      if (issue.severity === 'error') summary.errors += 1;
+      if (issue.severity === 'warning') summary.warningCount += 1;
+      if (issue.severity === 'error') summary.errorCount += 1;
     }
     return {
-      schemaVersion: BYTEFOLD_REPORT_SCHEMA_VERSION,
-      ok: summary.errors === 0,
+      isSafe:
+        summary.errorCount === 0 &&
+        (this.settings.safetyProfile !== 'untrusted' || summary.warningCount === 0),
       summary,
-      issues,
-      toJSON: () => ({ schemaVersion: BYTEFOLD_REPORT_SCHEMA_VERSION, ok: summary.errors === 0, summary, issues })
+      issues
     };
   }
 
   async assertSafe(options?: ArchiveAuditOptions): Promise<void> {
     const report = await this.audit(options);
-    if (!report.ok) {
+    if (!report.isSafe) {
       throw new ArchiveError('ARCHIVE_AUDIT_FAILED', 'GZIP audit failed');
     }
   }
@@ -1746,12 +1628,8 @@ class CompressedArchiveReader implements ArchiveReader {
     private readonly data: Uint8Array,
     algorithm: 'zstd' | 'brotli' | 'bzip2' | 'xz',
     name = 'data',
-    preflight?: PreflightResourceInfo,
-    private readonly auditDefaults?: {
-      profile: ArchiveProfile;
-      strict: boolean;
-      limits: Required<ArchiveLimits>;
-    }
+    preflight: PreflightResourceInfo | undefined,
+    private readonly settings: ArchiveReaderSettings
   ) {
     this.algorithm = algorithm;
     this.format = algorithm === 'zstd' ? 'zst' : algorithm === 'brotli' ? 'br' : algorithm === 'xz' ? 'xz' : 'bz2';
@@ -1770,34 +1648,17 @@ class CompressedArchiveReader implements ArchiveReader {
     yield this.entry;
   }
 
-  private resolveAuditSettings(options?: ArchiveAuditOptions): {
-    profile: ArchiveProfile;
-    strict: boolean;
-    limits: Required<ArchiveLimits>;
-  } {
-    const profile = options?.profile ?? this.auditDefaults?.profile ?? 'strict';
-    const defaults =
-      this.auditDefaults && profile === this.auditDefaults.profile
-        ? { strict: this.auditDefaults.strict, limits: this.auditDefaults.limits }
-        : resolveArchiveProfileDefaults(profile);
-    return {
-      profile,
-      strict: options?.isStrict ?? defaults.strict,
-      limits: normalizeArchiveLimits(options?.limits, defaults.limits)
-    };
-  }
-
   async audit(options?: ArchiveAuditOptions): Promise<ArchiveAuditReport> {
-    const settings = this.resolveAuditSettings(options);
+    const limits = normalizeArchiveLimits(options?.limits, this.settings.limits);
     const issues: ArchiveAuditReport['issues'] = [];
     const summary: ArchiveAuditReport['summary'] = {
-      entries: 1,
-      warnings: 0,
-      errors: 0
+      entryCount: 1,
+      warningCount: 0,
+      errorCount: 0
     };
     const totalBytes = this.entry.size > BigInt(Number.MAX_SAFE_INTEGER) ? undefined : Number(this.entry.size);
-    if (totalBytes !== undefined) summary.totalBytes = totalBytes;
-    const maxTotal = settings.limits.maxTotalDecompressedBytes;
+    if (totalBytes !== undefined) summary.totalByteCount = totalBytes;
+    const maxTotal = limits.maxTotalDecompressedBytes;
     if (maxTotal !== undefined && this.entry.size > BigInt(maxTotal)) {
       const code =
         this.algorithm === 'zstd'
@@ -1813,30 +1674,30 @@ class CompressedArchiveReader implements ArchiveReader {
         message: 'Uncompressed size exceeds limit',
         entryName: this.entry.name
       });
-      summary.errors += 1;
+      summary.errorCount += 1;
     }
 
     const pathIssues = entryPathIssues(this.entry.name);
     for (const issue of pathIssues) {
       issues.push(issue);
-      if (issue.severity === 'warning') summary.warnings += 1;
-      if (issue.severity === 'error') summary.errors += 1;
+      if (issue.severity === 'warning') summary.warningCount += 1;
+      if (issue.severity === 'error') summary.errorCount += 1;
     }
 
     const report: ArchiveAuditReport = {
-      schemaVersion: BYTEFOLD_REPORT_SCHEMA_VERSION,
-      ok: summary.errors === 0,
+      isSafe:
+        summary.errorCount === 0 &&
+        (this.settings.safetyProfile !== 'untrusted' || summary.warningCount === 0),
       summary,
-      issues,
-      toJSON: () => ({ schemaVersion: BYTEFOLD_REPORT_SCHEMA_VERSION, ok: summary.errors === 0, summary, issues })
+      issues
     };
-    appendResourcePreflightIssue(report, this.preflight);
-    return appendResourceLimitIssue(report, this.preflight, settings.limits, settings.profile);
+    appendResourcePreflightIssue(report, this.preflight, this.settings.safetyProfile);
+    return appendResourceLimitIssue(report, this.preflight, limits, this.settings.safetyProfile);
   }
 
   async assertSafe(options?: ArchiveAuditOptions): Promise<void> {
     const report = await this.audit(options);
-    if (!report.ok) {
+    if (!report.isSafe) {
       throw new ArchiveError('ARCHIVE_AUDIT_FAILED', 'Compressed audit failed');
     }
   }
@@ -1847,19 +1708,6 @@ class CompressedArchiveReader implements ArchiveReader {
       'Normalization is not supported for single-file compressed formats'
     );
   }
-}
-
-function sanitizeDetails(value: unknown): unknown {
-  if (typeof value === 'bigint') return value.toString();
-  if (Array.isArray(value)) return value.map(sanitizeDetails);
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-      out[key] = sanitizeDetails(val);
-    }
-    return out;
-  }
-  return value;
 }
 
 function entryPathIssues(entryName: string): ArchiveAuditReport['issues'] {

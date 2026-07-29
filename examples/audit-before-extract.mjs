@@ -5,7 +5,7 @@
  * Run:
  * - `node examples/audit-before-extract.mjs`
  * Expected output:
- * - JSON object with `{ ok: true, auditOk: true, extracted }`.
+ * - JSON object with `{ isSuccessful: true, isSafe: true, extracted }`.
  * Safety notes:
  * - Operates on in-memory fixtures only; no network access.
  */
@@ -18,12 +18,12 @@ export async function run() {
     { name: "safe/file-b.txt", content: "beta" },
   ]);
 
-  const reader = await openArchive(bytes, { profile: "agent" });
-  const report = await reader.audit({ profile: "agent" });
-  if (!report.ok) {
+  const reader = await openArchive(bytes, { safetyProfile: "untrusted" });
+  const report = await reader.audit();
+  if (!report.isSafe) {
     throw new Error("Expected audit to pass in fixture example.");
   }
-  await reader.assertSafe({ profile: "agent" });
+  await reader.assertSafe();
 
   const extracted = [];
   for await (const entry of reader.entries()) {
@@ -36,8 +36,8 @@ export async function run() {
   }
 
   const payload = {
-    ok: true,
-    auditOk: report.ok,
+    isSuccessful: true,
+    isSafe: report.isSafe,
     extracted,
   };
   console.log(JSON.stringify(payload, null, 2));

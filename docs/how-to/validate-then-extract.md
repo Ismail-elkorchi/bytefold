@@ -18,16 +18,16 @@ Equivalent API pattern:
 ```ts
 import { openArchive } from "@ismail-elkorchi/bytefold";
 
-const reader = await openArchive(input, { profile: "agent" });
-const report = await reader.audit({ profile: "agent" });
+const reader = await openArchive(input, { safetyProfile: "untrusted" });
+const report = await reader.audit();
 
-if (!report.ok) {
+if (!report.isSafe) {
   console.error(JSON.stringify(report.issues, null, 2));
   process.exitCode = 1;
   throw new Error("Audit failed");
 }
 
-await reader.assertSafe({ profile: "agent" });
+await reader.assertSafe();
 
 const extracted = new Map<string, Uint8Array>();
 for await (const entry of reader.entries()) {

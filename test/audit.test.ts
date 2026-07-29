@@ -42,8 +42,8 @@ test('audit reports duplicates and case collisions', async () => {
     { name: 'File.txt', data },
     { name: 'file.TXT', data }
   ]);
-  const reader = await ZipReader.fromUint8Array(zip, { profile: 'compat' });
-  const report = await reader.audit({ profile: 'compat' });
+  const reader = await ZipReader.fromUint8Array(zip, { safetyProfile: 'compatible' });
+  const report = await reader.audit();
   const codes = report.issues.map((issue) => issue.code);
   assert.ok(codes.includes('ZIP_DUPLICATE_ENTRY'));
   assert.ok(codes.includes('ZIP_CASE_COLLISION'));
@@ -58,8 +58,8 @@ test('audit reports symlink entries and trailing bytes', async () => {
   const symlinkAttrs = 0xa000 << 16;
   const zip = await writeZip([{ name: 'link', data, externalAttributes: symlinkAttrs }]);
   const withTrailing = concat([zip, new Uint8Array([1, 2, 3])]);
-  const reader = await ZipReader.fromUint8Array(withTrailing, { profile: 'compat' });
-  const report = await reader.audit({ profile: 'compat' });
+  const reader = await ZipReader.fromUint8Array(withTrailing, { safetyProfile: 'compatible' });
+  const report = await reader.audit();
   const codes = report.issues.map((issue) => issue.code);
   assert.ok(codes.includes('ZIP_SYMLINK_PRESENT'));
   assert.ok(codes.includes('ZIP_TRAILING_BYTES'));
@@ -80,21 +80,21 @@ test('audit reports local/central header mismatch', async () => {
   mutated[offset + 8] = 0;
   mutated[offset + 9] = 0;
 
-  const reader2 = await ZipReader.fromUint8Array(mutated, { profile: 'compat' });
-  const report = await reader2.audit({ profile: 'compat' });
+  const reader2 = await ZipReader.fromUint8Array(mutated, { safetyProfile: 'compatible' });
+  const report = await reader2.audit();
   assert.ok(report.issues.some((issue) => issue.code === 'ZIP_HEADER_MISMATCH'));
   await reader2.close();
 });
 
-test('assertSafe treats warnings as errors in agent profile', async () => {
+test('assertSafe treats warnings as unsafe under the untrusted safety profile', async () => {
   const data = new TextEncoder().encode('data');
   const zip = await writeZip([
     { name: 'dup.txt', data },
     { name: 'dup.txt', data }
   ]);
-  const reader = await ZipReader.fromUint8Array(zip, { profile: 'compat' });
+  const reader = await ZipReader.fromUint8Array(zip, { safetyProfile: 'untrusted' });
   await assert.rejects(async () => {
-    await reader.assertSafe({ profile: 'agent' });
+    await reader.assertSafe();
   }, (err: unknown) => err instanceof ZipError && err.code === 'ZIP_AUDIT_FAILED');
   await reader.close();
 });

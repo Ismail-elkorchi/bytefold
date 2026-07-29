@@ -4,8 +4,8 @@ import { spawnSync } from 'node:child_process';
 
 type CapabilityProbeOutput = {
   runtime?: string;
-  notes?: string[];
-  algorithms?: Record<string, { compress?: boolean; decompress?: boolean; backend?: string }>;
+  limitations?: string[];
+  algorithms?: Record<string, { canCompress?: boolean; canDecompress?: boolean; backend?: string }>;
 };
 
 test('compression capabilities report runtime=web in browser-like environment', () => {
@@ -38,13 +38,13 @@ test('web capabilities probe constructor acceptance per algorithm and mode', () 
   ]);
 
   assert.equal(result.runtime, 'web');
-  assert.deepEqual(result.algorithms?.gzip, { compress: true, decompress: true, backend: 'web' });
-  assert.deepEqual(result.algorithms?.deflate, { compress: true, decompress: false, backend: 'web' });
-  assert.deepEqual(result.algorithms?.['deflate-raw'], { compress: false, decompress: false, backend: 'none' });
-  assert.deepEqual(result.algorithms?.brotli, { compress: false, decompress: false, backend: 'none' });
-  assert.deepEqual(result.algorithms?.zstd, { compress: false, decompress: true, backend: 'web' });
-  assert.deepEqual(result.algorithms?.bzip2, { compress: false, decompress: true, backend: 'pure-js' });
-  assert.deepEqual(result.algorithms?.xz, { compress: false, decompress: true, backend: 'pure-js' });
+  assert.deepEqual(result.algorithms?.gzip, { canCompress: true, canDecompress: true, backend: 'web' });
+  assert.deepEqual(result.algorithms?.deflate, { canCompress: true, canDecompress: false, backend: 'web' });
+  assert.deepEqual(result.algorithms?.['deflate-raw'], { canCompress: false, canDecompress: false, backend: 'none' });
+  assert.deepEqual(result.algorithms?.brotli, { canCompress: false, canDecompress: false, backend: 'none' });
+  assert.deepEqual(result.algorithms?.zstd, { canCompress: false, canDecompress: true, backend: 'web' });
+  assert.deepEqual(result.algorithms?.bzip2, { canCompress: false, canDecompress: true, backend: 'pure-js' });
+  assert.deepEqual(result.algorithms?.xz, { canCompress: false, canDecompress: true, backend: 'pure-js' });
 });
 
 test('web capabilities note missing constructors and keep mode-specific support truthful', () => {
@@ -60,9 +60,9 @@ test('web capabilities note missing constructors and keep mode-specific support 
   ]);
 
   assert.equal(result.runtime, 'web');
-  assert.ok(result.notes?.includes('CompressionStream constructor not available in this runtime'));
-  assert.deepEqual(result.algorithms?.gzip, { compress: false, decompress: true, backend: 'web' });
-  assert.deepEqual(result.algorithms?.deflate, { compress: false, decompress: false, backend: 'none' });
+  assert.ok(result.limitations?.includes('CompressionStream constructor not available in this runtime'));
+  assert.deepEqual(result.algorithms?.gzip, { canCompress: false, canDecompress: true, backend: 'web' });
+  assert.deepEqual(result.algorithms?.deflate, { canCompress: false, canDecompress: false, backend: 'none' });
 });
 
 function runWebProbe(setupLines: string[]): CapabilityProbeOutput {
@@ -74,7 +74,7 @@ function runWebProbe(setupLines: string[]): CapabilityProbeOutput {
     ...setupLines,
     'const mod = await import(distUrl);',
     'const caps = mod.getCompressionCapabilities();',
-    "console.log(JSON.stringify({ runtime: caps.runtime, notes: caps.notes, algorithms: caps.algorithms }));"
+    "console.log(JSON.stringify({ runtime: caps.runtime, limitations: caps.limitations, algorithms: caps.algorithms }));"
   ].join('\n');
 
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {

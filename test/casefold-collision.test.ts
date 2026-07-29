@@ -6,11 +6,8 @@ import { tmpdir } from 'node:os';
 import { openArchive } from '@ismail-elkorchi/bytefold';
 import { ZipError } from '@ismail-elkorchi/bytefold/zip';
 import { ZipReader } from '@ismail-elkorchi/bytefold/node/zip';
-import { validateSchema, type JsonSchema } from './schema-validator.js';
 
 const FIXTURE_ROOT = new URL('../test/fixtures/ambiguous/', import.meta.url);
-const ERROR_SCHEMA = new URL('../schemas/error.schema.json', import.meta.url);
-const AUDIT_SCHEMA = new URL('../schemas/audit-report.schema.json', import.meta.url);
 
 const FUSS_FIXTURE = new URL('zip-casefold-fuss.zip', FIXTURE_ROOT);
 const SIGMA_FIXTURE = new URL('zip-casefold-sigma.zip', FIXTURE_ROOT);
@@ -33,15 +30,10 @@ const CASEFOLD_CASES = [
 ];
 
 test('casefold collisions are detected in audit + normalize + extractAll', async () => {
-  const auditSchema = (JSON.parse(await readFile(AUDIT_SCHEMA, 'utf8')) as unknown) as JsonSchema;
-  const errorSchema = (JSON.parse(await readFile(ERROR_SCHEMA, 'utf8')) as unknown) as JsonSchema;
-
   for (const { fixture, nameA, nameB, key } of CASEFOLD_CASES) {
     const bytes = new Uint8Array(await readFile(fixture));
     const reader = await openArchive(bytes, { filename: 'casefold.zip' });
-    const audit = await reader.audit({ profile: 'agent' });
-    const auditResult = validateSchema(auditSchema, JSON.parse(JSON.stringify(audit)));
-    assert.ok(auditResult.ok, auditResult.errors.join('\n'));
+    const audit = await reader.audit();
 
     const issue = audit.issues.find(
       (candidate) => candidate.code === 'ZIP_CASE_COLLISION' && candidate.entryName === nameB
@@ -66,8 +58,6 @@ test('casefold collisions are detected in audit + normalize + extractAll', async
         if (!(err instanceof ZipError)) return false;
         assert.equal(err.code, 'ZIP_NAME_COLLISION');
         const json = err.toJSON() as { context?: Record<string, string> };
-        const result = validateSchema(errorSchema, json);
-        assert.ok(result.ok, result.errors.join('\n'));
         assert.equal(json.context?.collisionType, 'case');
         assert.equal(json.context?.collisionKind, 'casefold');
         assert.equal(json.context?.nameA, nameA);
@@ -87,8 +77,6 @@ test('casefold collisions are detected in audit + normalize + extractAll', async
         if (!(err instanceof ZipError)) return false;
         assert.equal(err.code, 'ZIP_NAME_COLLISION');
         const json = err.toJSON() as { context?: Record<string, string> };
-        const result = validateSchema(errorSchema, json);
-        assert.ok(result.ok, result.errors.join('\n'));
         assert.equal(json.context?.collisionType, 'case');
         assert.equal(json.context?.collisionKind, 'casefold');
         assert.equal(json.context?.nameA, nameA);
@@ -102,12 +90,9 @@ test('casefold collisions are detected in audit + normalize + extractAll', async
 });
 
 test('turkic mappings are excluded from casefold collisions', async () => {
-  const auditSchema = (JSON.parse(await readFile(AUDIT_SCHEMA, 'utf8')) as unknown) as JsonSchema;
   const bytes = new Uint8Array(await readFile(TURKIC_FIXTURE));
   const reader = await openArchive(bytes, { filename: 'zip-casefold-turkic.zip' });
-  const audit = await reader.audit({ profile: 'agent' });
-  const auditResult = validateSchema(auditSchema, JSON.parse(JSON.stringify(audit)));
-  assert.ok(auditResult.ok, auditResult.errors.join('\n'));
+  const audit = await reader.audit();
   assert.ok(!audit.issues.some((issue) => issue.code === 'ZIP_CASE_COLLISION'));
 
   const chunks: Uint8Array[] = [];

@@ -7,15 +7,12 @@ import { ZipError, ZipReader } from '@ismail-elkorchi/bytefold/zip';
 import { extractAll } from '@ismail-elkorchi/bytefold/node';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { validateSchema, type JsonSchema } from './schema-validator.js';
 
-const ERROR_SCHEMA = new URL('../schemas/error.schema.json', import.meta.url);
 const XZ_BAD = new URL('../test/fixtures/xz-utils/bad-1-check-crc32.xz', import.meta.url);
 
 const encoder = new TextEncoder();
 
-test('exported error classes serialize with hint + context and match schema', async () => {
-  const schema = (JSON.parse(await readFile(ERROR_SCHEMA, 'utf8')) as unknown) as JsonSchema;
+test('exported error classes serialize exact JSON-safe contracts', () => {
   const errors = [
     new ZipError('ZIP_BAD_CRC', 'CRC mismatch', { entryName: 'file.txt', method: 8, offset: 42n }),
     new ArchiveError('ARCHIVE_BAD_HEADER', 'Bad header', { entryName: 'file.txt', offset: 12n }),
@@ -24,18 +21,11 @@ test('exported error classes serialize with hint + context and match schema', as
 
   for (const err of errors) {
     const json = err.toJSON();
-    assert.ok(json.schemaVersion === '1');
-    assert.ok(json.hint.length > 0);
-    assert.equal(typeof json.context, 'object');
-    assert.ok(json.context !== null);
-    const result = validateSchema(schema, json);
-    assert.ok(result.ok, result.errors.join('\n'));
+    assertErrorJsonContract(json);
   }
 });
 
 test('boundary failures throw typed errors with JSON contracts', async () => {
-  const schema = (JSON.parse(await readFile(ERROR_SCHEMA, 'utf8')) as unknown) as JsonSchema;
-
   await assert.rejects(
     async () => {
       await openArchive(new Uint8Array([0x00]));
@@ -43,9 +33,8 @@ test('boundary failures throw typed errors with JSON contracts', async () => {
     (err: unknown) => {
       if (!(err instanceof ArchiveError)) return false;
       const json = err.toJSON();
-      const result = validateSchema(schema, json);
-      if (!result.ok) return false;
-      return json.hint.length > 0 && json.context !== null && typeof json.context === 'object';
+      assertErrorJsonContract(json);
+      return true;
     }
   );
 
@@ -56,9 +45,8 @@ test('boundary failures throw typed errors with JSON contracts', async () => {
     (err: unknown) => {
       if (!(err instanceof CompressionError)) return false;
       const json = err.toJSON();
-      const result = validateSchema(schema, json);
-      if (!result.ok) return false;
-      return json.hint.length > 0 && json.context !== null && typeof json.context === 'object';
+      assertErrorJsonContract(json);
+      return true;
     }
   );
 
@@ -71,9 +59,8 @@ test('boundary failures throw typed errors with JSON contracts', async () => {
     (err: unknown) => {
       if (!(err instanceof CompressionError)) return false;
       const json = err.toJSON();
-      const result = validateSchema(schema, json);
-      if (!result.ok) return false;
-      return json.hint.length > 0 && json.context !== null && typeof json.context === 'object';
+      assertErrorJsonContract(json);
+      return true;
     }
   );
 
@@ -92,12 +79,24 @@ test('boundary failures throw typed errors with JSON contracts', async () => {
     (err: unknown) => {
       if (!(err instanceof ZipError)) return false;
       const json = err.toJSON();
-      const result = validateSchema(schema, json);
-      if (!result.ok) return false;
-      return json.hint.length > 0 && json.context !== null && typeof json.context === 'object';
+      assertErrorJsonContract(json);
+      return true;
     }
   );
 });
+
+function assertErrorJsonContract(json: {
+  name: string;
+  code: string;
+  message: string;
+  context: Record<string, string>;
+}): void {
+  assert.ok(json.name.endsWith('Error'));
+  assert.ok(json.code.length > 0);
+  assert.ok(json.message.length > 0);
+  assert.equal(typeof json.context, 'object');
+  assert.doesNotThrow(() => JSON.stringify(json));
+}
 
 async function buildSymlinkZip(): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];

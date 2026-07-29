@@ -1,7 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BYTEFOLD_REPORT_SCHEMA_VERSION, createArchiveWriter, openArchive } from '@ismail-elkorchi/bytefold';
-import { getCompressionCapabilities } from '@ismail-elkorchi/bytefold/compress';
+import {
+  createArchiveWriter,
+  openArchive,
+  type ArchiveAuditReport,
+  type ArchiveDetectionReport,
+  type ArchiveNormalizeReport
+} from '@ismail-elkorchi/bytefold';
+import {
+  getCompressionCapabilities,
+  type CompressionCapabilities
+} from '@ismail-elkorchi/bytefold/compress';
 
 const encoder = new TextEncoder();
 
@@ -55,8 +64,11 @@ async function buildArchive(format: 'zip' | 'tar', name: string, contents: strin
 }
 
 async function normalize(reader: {
-  normalizeToWritable?: (writable: WritableStream<Uint8Array>, options?: { isDeterministic?: boolean }) => Promise<unknown>;
-}): Promise<unknown> {
+  normalizeToWritable?: (
+    writable: WritableStream<Uint8Array>,
+    options?: { isDeterministic?: boolean }
+  ) => Promise<ArchiveNormalizeReport>;
+}): Promise<ArchiveNormalizeReport> {
   const chunks: Uint8Array[] = [];
   const writable = new WritableStream<Uint8Array>({
     write(chunk) {
@@ -78,75 +90,41 @@ function assertJsonSafe(label: string, value: unknown): void {
   assert.equal(containsBigInt(parsed), false, `${label} contains bigint values after stringify`);
 }
 
-function assertSchemaVersion(label: string, value: unknown): void {
-  const obj = value as { schemaVersion?: string } | null | undefined;
-  assert.ok(obj && typeof obj === 'object', `${label} is not an object`);
-  assert.equal(obj.schemaVersion, BYTEFOLD_REPORT_SCHEMA_VERSION, `${label} schemaVersion mismatch`);
-}
-
-function assertDetectionShape(value: unknown): void {
-  assertSchemaVersion('detection report', value);
-  const report = value as {
-    inputKind?: string;
-    detected?: { layers?: string[]; container?: string; compression?: string };
-    confidence?: string;
-    notes?: string[];
-  };
+function assertDetectionShape(report: ArchiveDetectionReport): void {
+  assert.deepEqual(Object.keys(report).sort(), ['confidence', 'detected', 'inputKind', 'notes']);
   assert.ok(report.inputKind, 'detection report missing inputKind');
   assert.ok(report.detected, 'detection report missing detected');
-  assert.ok(Array.isArray(report.detected?.layers), 'detection report missing detected.layers');
+  assert.ok(Array.isArray(report.detected.layers), 'detection report missing detected.layers');
   assert.ok(report.confidence, 'detection report missing confidence');
   assert.ok(Array.isArray(report.notes), 'detection report missing notes');
 }
 
-function assertAuditShape(value: unknown): void {
-  assertSchemaVersion('audit report', value);
-  const report = value as {
-    ok?: boolean;
-    summary?: { entries?: number; warnings?: number; errors?: number };
-    issues?: unknown[];
-  };
-  assert.equal(typeof report.ok, 'boolean', 'audit report missing ok');
-  assert.equal(typeof report.summary?.entries, 'number', 'audit report missing summary.entries');
-  assert.equal(typeof report.summary?.warnings, 'number', 'audit report missing summary.warnings');
-  assert.equal(typeof report.summary?.errors, 'number', 'audit report missing summary.errors');
+function assertAuditShape(report: ArchiveAuditReport): void {
+  assert.deepEqual(Object.keys(report).sort(), ['isSafe', 'issues', 'summary']);
+  assert.equal(typeof report.isSafe, 'boolean', 'audit report missing isSafe');
+  assert.equal(typeof report.summary.entryCount, 'number', 'audit report missing summary.entryCount');
+  assert.equal(typeof report.summary.warningCount, 'number', 'audit report missing summary.warningCount');
+  assert.equal(typeof report.summary.errorCount, 'number', 'audit report missing summary.errorCount');
   assert.ok(Array.isArray(report.issues), 'audit report missing issues');
 }
 
-function assertNormalizeShape(value: unknown): void {
-  assertSchemaVersion('normalize report', value);
-  const report = value as {
-    ok?: boolean;
-    summary?: {
-      entries?: number;
-      outputEntries?: number;
-      droppedEntries?: number;
-      renamedEntries?: number;
-      warnings?: number;
-      errors?: number;
-    };
-    issues?: unknown[];
-  };
-  assert.equal(typeof report.ok, 'boolean', 'normalize report missing ok');
-  assert.equal(typeof report.summary?.entries, 'number', 'normalize report missing summary.entries');
-  assert.equal(typeof report.summary?.outputEntries, 'number', 'normalize report missing summary.outputEntries');
-  assert.equal(typeof report.summary?.droppedEntries, 'number', 'normalize report missing summary.droppedEntries');
-  assert.equal(typeof report.summary?.renamedEntries, 'number', 'normalize report missing summary.renamedEntries');
-  assert.equal(typeof report.summary?.warnings, 'number', 'normalize report missing summary.warnings');
-  assert.equal(typeof report.summary?.errors, 'number', 'normalize report missing summary.errors');
+function assertNormalizeShape(report: ArchiveNormalizeReport): void {
+  assert.deepEqual(Object.keys(report).sort(), ['isSuccessful', 'issues', 'summary']);
+  assert.equal(typeof report.isSuccessful, 'boolean', 'normalize report missing isSuccessful');
+  assert.equal(typeof report.summary.entryCount, 'number', 'normalize report missing summary.entryCount');
+  assert.equal(typeof report.summary.outputEntryCount, 'number', 'normalize report missing summary.outputEntryCount');
+  assert.equal(typeof report.summary.droppedEntryCount, 'number', 'normalize report missing summary.droppedEntryCount');
+  assert.equal(typeof report.summary.renamedEntryCount, 'number', 'normalize report missing summary.renamedEntryCount');
+  assert.equal(typeof report.summary.warningCount, 'number', 'normalize report missing summary.warningCount');
+  assert.equal(typeof report.summary.errorCount, 'number', 'normalize report missing summary.errorCount');
   assert.ok(Array.isArray(report.issues), 'normalize report missing issues');
 }
 
-function assertCapabilitiesShape(value: unknown): void {
-  assertSchemaVersion('capabilities report', value);
-  const report = value as {
-    runtime?: string;
-    algorithms?: Record<string, { compress?: boolean; decompress?: boolean; backend?: string }>;
-    notes?: string[];
-  };
+function assertCapabilitiesShape(report: CompressionCapabilities): void {
+  assert.deepEqual(Object.keys(report).sort(), ['algorithms', 'limitations', 'runtime']);
   assert.ok(report.runtime, 'capabilities report missing runtime');
   assert.ok(report.algorithms && typeof report.algorithms === 'object', 'capabilities report missing algorithms');
-  assert.ok(Array.isArray(report.notes), 'capabilities report missing notes');
+  assert.ok(Array.isArray(report.limitations), 'capabilities report missing limitations');
 }
 
 function containsBigInt(value: unknown, seen = new Set<object>()): boolean {

@@ -5,6 +5,7 @@
     "rootDir": "test",
     "declaration": false,
     "declarationMap": false,
+    "isolatedDeclarations": false,
     "types": ["node"],
     "paths": {
       "@ismail-elkorchi/bytefold": ["./dist/index.d.ts"],

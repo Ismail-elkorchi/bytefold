@@ -65,7 +65,7 @@ function create(
   algorithm: CompressionAlgorithm,
   mode: CompressionMode,
   options?: CompressionTransformOptions
-) {
+): ReadableWritablePair<Uint8Array, Uint8Array> {
   const signal = options?.signal;
   switch (algorithm) {
     case 'gzip': {
@@ -128,7 +128,10 @@ function create(
   }
 }
 
-export const nodeBackend = {
-  supports,
-  create
+export const nodeBackend: {
+  supports: typeof supports;
+  create: typeof create;
+} = {
+  supports: supports,
+  create: create
 };

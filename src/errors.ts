@@ -1,5 +1,4 @@
 import { sanitizeErrorContext } from './errorContext.js';
-import { BYTEFOLD_REPORT_SCHEMA_VERSION } from './reportSchema.js';
 
 /** Stable ZIP error codes. */
 export type ZipErrorCode =
@@ -73,13 +72,11 @@ export class ZipError extends Error {
     this.cause = options?.cause;
   }
 
-  /** JSON-safe serialization with schemaVersion "1". */
+  /** Serialize this error into the stable JSON error contract. */
   toJSON(): {
-    schemaVersion: string;
     name: string;
     code: ZipErrorCode;
     message: string;
-    hint: string;
     context: Record<string, string>;
     entryName?: string;
     method?: number;
@@ -91,11 +88,9 @@ export class ZipError extends Error {
     if (this.offset !== undefined) topLevelShadowKeys.push('offset');
     const context = sanitizeErrorContext(this.context, topLevelShadowKeys);
     return {
-      schemaVersion: BYTEFOLD_REPORT_SCHEMA_VERSION,
       name: this.name,
       code: this.code,
       message: this.message,
-      hint: this.message,
       context,
       ...(this.entryName !== undefined ? { entryName: this.entryName } : {}),
       ...(this.method !== undefined ? { method: this.method } : {}),

@@ -1,12 +1,12 @@
-import type { ArchiveLimits, ArchiveProfile, ArchiveFormat } from './types.js';
-import { AGENT_RESOURCE_LIMITS, DEFAULT_RESOURCE_LIMITS } from '../limits.js';
+import type { ArchiveLimits, SafetyProfile, ArchiveFormat } from './types.js';
+import { UNTRUSTED_RESOURCE_LIMITS, DEFAULT_RESOURCE_LIMITS } from '../limits.js';
 import { resolveXzLimits } from '../compression/xz.js';
 
 export function resolveXzIndexLimits(
   limits?: ArchiveLimits,
-  profile?: ArchiveProfile
+  safetyProfile?: SafetyProfile
 ): { maxIndexRecords: number; maxIndexBytes: number } {
-  const defaults = profile === 'agent' ? AGENT_RESOURCE_LIMITS : DEFAULT_RESOURCE_LIMITS;
+  const defaults = safetyProfile === 'untrusted' ? UNTRUSTED_RESOURCE_LIMITS : DEFAULT_RESOURCE_LIMITS;
   const rawRecords = limits?.maxXzIndexRecords;
   const rawBytes = limits?.maxXzIndexBytes;
   const maxIndexRecords =
@@ -22,10 +22,10 @@ export function resolveXzIndexLimits(
 
 export function resolveXzPreflightLimits(
   limits?: ArchiveLimits,
-  profile?: ArchiveProfile
+  safetyProfile?: SafetyProfile
 ): { maxIndexRecords: number; maxIndexBytes: number; maxPreflightBlockHeaders: number } {
-  const defaults = profile === 'agent' ? AGENT_RESOURCE_LIMITS : DEFAULT_RESOURCE_LIMITS;
-  const { maxIndexRecords, maxIndexBytes } = resolveXzIndexLimits(limits, profile);
+  const defaults = safetyProfile === 'untrusted' ? UNTRUSTED_RESOURCE_LIMITS : DEFAULT_RESOURCE_LIMITS;
+  const { maxIndexRecords, maxIndexBytes } = resolveXzIndexLimits(limits, safetyProfile);
   const rawHeaders = limits?.maxXzPreflightBlockHeaders;
   const maxPreflightBlockHeaders =
     typeof rawHeaders === 'number' && Number.isFinite(rawHeaders)
@@ -34,13 +34,13 @@ export function resolveXzPreflightLimits(
   return { maxIndexRecords, maxIndexBytes, maxPreflightBlockHeaders };
 }
 
-export function resolveXzDictionaryLimit(limits?: ArchiveLimits, profile?: ArchiveProfile): bigint {
+export function resolveXzDictionaryLimit(limits?: ArchiveLimits, safetyProfile?: SafetyProfile): bigint {
   const maxDictionary = limits?.maxXzDictionaryBytes ?? limits?.maxDictionaryBytes;
   const maxBufferedInputBytes = limits?.maxXzBufferedBytes;
   const resolved = resolveXzLimits({
     ...(maxDictionary !== undefined ? { maxDictionaryBytes: maxDictionary } : {}),
     ...(maxBufferedInputBytes !== undefined ? { maxBufferedInputBytes } : {}),
-    ...(profile ? { profile } : {})
+    ...(safetyProfile ? { safetyProfile } : {})
   });
   return resolved.maxDictionaryBytes;
 }

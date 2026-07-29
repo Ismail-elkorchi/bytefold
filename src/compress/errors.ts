@@ -1,5 +1,4 @@
 import { sanitizeErrorContext } from '../errorContext.js';
-import { BYTEFOLD_REPORT_SCHEMA_VERSION } from '../reportSchema.js';
 
 /** Stable error codes for compression operations. */
 export type CompressionErrorCode =
@@ -43,24 +42,20 @@ export class CompressionError extends Error {
     if (options?.cause !== undefined) this.cause = options.cause;
   }
 
-  /** JSON-safe serialization with schemaVersion "1". */
+  /** Serialize this error into the stable JSON error contract. */
   toJSON(): {
-    schemaVersion: string;
     name: string;
     code: CompressionErrorCode;
     message: string;
-    hint: string;
     context: Record<string, string>;
     algorithm?: string;
   } {
     const topLevelShadowKeys = this.algorithm !== undefined ? ['algorithm'] : [];
     const context = sanitizeErrorContext(this.context, topLevelShadowKeys);
     return {
-      schemaVersion: BYTEFOLD_REPORT_SCHEMA_VERSION,
       name: this.name,
       code: this.code,
       message: this.message,
-      hint: this.message,
       context,
       ...(this.algorithm !== undefined ? { algorithm: this.algorithm } : {})
     };
