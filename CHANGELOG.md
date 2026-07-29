@@ -9,6 +9,7 @@
 - simplify `npm run check` to avoid repeated builds while retaining Node, Deno, Bun, JSR, web-bundle, and packed-package verification.
 - consolidate CI, browser, security, and release workflows around maintained user-facing checks.
 - simplify contributor instructions and issue templates so they ask for user evidence rather than repository-internal paperwork.
+- remove Dependabot configuration and refresh development dependencies and GitHub Actions to their latest releases.
 
 ## 0.8.1
 

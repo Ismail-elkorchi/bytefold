@@ -72,7 +72,7 @@
     "jsr.json"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json --types node",
     "build:test": "tsc -p tsconfig.test.json",
     "examples:run": "npm run build && node ./examples/run-all.mjs",
     "examples:run:built": "node ./examples/run-all.mjs",
@@ -98,7 +98,7 @@
     "unicode:check": "node ./scripts/unicode-safety-check.mjs",
     "lint": "eslint . --max-warnings=0",
     "lint:fix": "eslint . --fix",
-    "typecheck": "tsc -p tsconfig.json --noEmit && npm run build && tsc -p tsconfig.test.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --types node --noEmit && npm run build && tsc -p tsconfig.test.json --noEmit",
     "check:fast": "npm run lint && npm run build && npm run build:test && npm run test:built",
     "web:check": "node ./scripts/web-check.mjs",
     "check": "npm run verify:runtimes && node ./scripts/workflow-policy-check.mjs && npm run generated:check && npm run unicode:check && npm run lint && npm run build && npm run build:test && npm run test:built && npm run examples:run:built && npm run test:deno:built && npm run test:bun:built && npm run web:check && npm run jsr:check:built && npm run pack:smoke",
@@ -112,20 +112,19 @@
     "version:check": "node ./scripts/sync-version.mjs"
   },
   "overrides": {
-    "flatted": "3.4.1"
+    "flatted": "3.4.3"
   },
   "devDependencies": {
-    "@playwright/test": "1.58.2",
-    "@types/node": "^25.2.1",
-    "@typescript-eslint/eslint-plugin": "8.56.1",
-    "@typescript-eslint/parser": "8.56.1",
-    "esbuild": "^0.27.3",
-    "eslint": "9.39.3",
-    "eslint-plugin-eslint-comments": "3.2.0",
-    "eslint-plugin-promise": "7.2.1",
-    "eslint-plugin-regexp": "3.0.0",
-    "eslint-plugin-unicorn": "62.0.0",
-    "fast-check": "^4.5.3",
-    "typescript": "^5.5.4"
+    "@playwright/test": "1.62.0",
+    "@types/node": "^26.1.2",
+    "@typescript-eslint/eslint-plugin": "8.65.0",
+    "@typescript-eslint/parser": "8.65.0",
+    "esbuild": "^0.28.1",
+    "eslint": "10.8.0",
+    "eslint-plugin-promise": "7.3.0",
+    "eslint-plugin-regexp": "3.1.1",
+    "eslint-plugin-unicorn": "72.0.0",
+    "fast-check": "^4.9.0",
+    "typescript": "^6.0.3"
   }
 }
