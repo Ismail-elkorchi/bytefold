@@ -251,7 +251,7 @@ function buildDeflate64DistanceStream(): Uint8Array {
   return writer.finish();
 }
 
-test('deflate64 compatibility subset (deflate stream wrapped as method 9)', async () => {
+test('deflate stream without length code 285 remains valid as Deflate64', async () => {
   const data = prngBytes(8192);
   const compressed = zlib.deflateRawSync(data);
   const zip = buildZip([
@@ -268,6 +268,32 @@ test('deflate64 compatibility subset (deflate stream wrapped as method 9)', asyn
   const stream = await reader.open(entry);
   const buf = await new Response(stream).arrayBuffer();
   assert.deepEqual(new Uint8Array(buf), data);
+});
+
+test('deflate64 rejects trailing bytes inside the declared compressed payload', async () => {
+  const data = prngBytes(1024);
+  const compressed = zlib.deflateRawSync(data);
+  const withTrailingByte = concat([compressed, new Uint8Array([0])]);
+  const zip = buildZip([
+    {
+      name: 'trailing.bin',
+      method: 9,
+      compressed: withTrailingByte,
+      uncompressed: data
+    }
+  ]);
+
+  const reader = await ZipReader.fromUint8Array(zip);
+  const entry = reader.entries()[0]!;
+  await assert.rejects(
+    async () => {
+      await new Response(await reader.open(entry)).arrayBuffer();
+    },
+    (err: unknown) =>
+      !!err &&
+      typeof err === 'object' &&
+      (err as { code?: string }).code === 'ZIP_DEFLATE64_BAD_DATA'
+  );
 });
 
 test('deflate64 distance > 32KiB is supported', async () => {

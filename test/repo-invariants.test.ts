@@ -50,8 +50,7 @@ test('default entrypoints avoid node:* imports at module evaluation', async () =
     'src/deno/index.ts',
     'src/bun/index.ts',
     'src/web/index.ts',
-    'mod.ts',
-    'support/mod.ts'
+    'mod.ts'
   ];
   const importNode = /^\s*import\s+.*from\s+['"]node:/m;
   for (const file of entrypoints) {

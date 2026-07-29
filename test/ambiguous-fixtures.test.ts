@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { ArchiveError, ZipError, openArchive } from '@ismail-elkorchi/bytefold';
+import { ArchiveError, openArchive } from '@ismail-elkorchi/bytefold';
+import { ZipError } from '@ismail-elkorchi/bytefold/zip';
 
 type IssueSummary = { code: string; severity: string; entryName?: string };
 

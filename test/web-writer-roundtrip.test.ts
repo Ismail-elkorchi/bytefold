@@ -11,7 +11,7 @@ test('web writer roundtrip: zip store-only -> blob -> openArchive', async () => 
   const zipBytes = await writeArchive('zip', async (writer) => {
     await writer.add('hello.txt', helloBytes);
     await writer.add('nested/hello.txt', helloBytes);
-  }, { zip: { defaultMethod: 0 } });
+  }, { defaultMethod: 0 });
 
   const archive = await openArchive(new Blob([blobPartFromBytes(zipBytes)], { type: 'application/zip' }), {
     format: 'zip'
@@ -46,7 +46,7 @@ test('web writer roundtrip: tar -> blob -> openArchive', async () => {
 
   const tarBytes = await writeArchive('tar', async (writer) => {
     await writer.add('hello.txt', helloBytes);
-  }, { tar: { isDeterministic: true } });
+  }, { isDeterministic: true });
 
   const archive = await openArchive(new Blob([blobPartFromBytes(tarBytes)], { type: 'application/x-tar' }), {
     format: 'tar'

@@ -21,18 +21,41 @@ export type CompressionProgressEvent = {
   bytesOut: bigint;
 };
 
-/** Options for creating compressors/decompressors. */
-export type CompressionOptions = {
+/** Resource ceilings used directly by decompression transforms. */
+export type DecompressionLimits = Pick<
+  ResourceLimits,
+  | 'maxTotalDecompressedBytes'
+  | 'maxCompressionRatio'
+  | 'maxDictionaryBytes'
+  | 'maxXzDictionaryBytes'
+  | 'maxXzBufferedBytes'
+  | 'maxXzIndexRecords'
+  | 'maxXzIndexBytes'
+  | 'maxBzip2BlockSize'
+>;
+
+/** Options for creating a compressor. */
+export type CompressorOptions = {
   /** Compression algorithm for the transform pipeline. */
   algorithm: CompressionAlgorithm;
   /** Abort signal for stream setup and processing. */
   signal?: AbortSignal;
   /** Progress callback for byte counters per stage. */
   onProgress?: (event: CompressionProgressEvent) => void;
-  /** Generic compression level hint for codec backends. */
+  /** Integer compression level: -1 through 9 for gzip/deflate, or -131072 through 22 for Zstandard. */
   level?: number;
-  /** Quality hint used by codecs that expose quality knobs. */
+  /** Brotli quality from 0 through 11. */
   quality?: number;
+};
+
+/** Options for creating a decompressor. */
+export type DecompressorOptions = {
+  /** Compression algorithm for the transform pipeline. */
+  algorithm: CompressionAlgorithm;
+  /** Abort signal for stream setup and processing. */
+  signal?: AbortSignal;
+  /** Progress callback for byte counters per stage. */
+  onProgress?: (event: CompressionProgressEvent) => void;
   /** Maximum output bytes allowed from the transform. */
   maxOutputBytes?: bigint | number;
   /** Maximum permitted output/input expansion ratio. */
@@ -41,8 +64,8 @@ export type CompressionOptions = {
   maxDictionaryBytes?: bigint | number;
   /** Maximum buffered input bytes for streaming decoders. */
   maxBufferedInputBytes?: number;
-  /** Shared resource ceilings reused from archive limits. */
-  limits?: ResourceLimits;
+  /** Resource ceilings relevant to decompression transforms. */
+  limits?: DecompressionLimits;
   /** Safety preset controlling default resource ceilings. */
   safetyProfile?: SafetyProfile;
 };

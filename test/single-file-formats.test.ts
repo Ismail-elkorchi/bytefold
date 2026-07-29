@@ -5,7 +5,7 @@ import { ArchiveError, openArchive } from '@ismail-elkorchi/bytefold';
 
 const decoder = new TextDecoder();
 
-test('single-file gz extracts and normalizes as unsupported', async () => {
+test('single-file gz extracts without advertising normalization', async () => {
   const payload = await readFixture('hello.txt.gz');
   const expected = await readTextFixture('expected/hello.txt');
   const reader = await openArchive(payload, { filename: 'hello.txt.gz' });
@@ -19,10 +19,10 @@ test('single-file gz extracts and normalizes as unsupported', async () => {
 
   const report = await reader.audit();
   assert.equal(report.isSafe, true);
-  await assertNormalizeUnsupported(reader);
+  assertNormalizationUnavailable(reader);
 });
 
-test('single-file bz2 extracts and normalizes as unsupported', async () => {
+test('single-file bz2 extracts without advertising normalization', async () => {
   const payload = await readFixture('hello.txt.bz2');
   const reader = await openArchive(payload, { filename: 'hello.txt.bz2' });
   assert.equal(reader.format, 'bz2');
@@ -35,10 +35,10 @@ test('single-file bz2 extracts and normalizes as unsupported', async () => {
 
   const report = await reader.audit();
   assert.equal(report.isSafe, true);
-  await assertNormalizeUnsupported(reader);
+  assertNormalizationUnavailable(reader);
 });
 
-test('single-file xz extracts and normalizes as unsupported', async () => {
+test('single-file xz extracts without advertising normalization', async () => {
   const payload = await readFixture('hello.txt.xz');
   const reader = await openArchive(payload, { filename: 'hello.txt.xz' });
   assert.equal(reader.format, 'xz');
@@ -51,7 +51,7 @@ test('single-file xz extracts and normalizes as unsupported', async () => {
 
   const report = await reader.audit();
   assert.equal(report.isSafe, true);
-  await assertNormalizeUnsupported(reader);
+  assertNormalizationUnavailable(reader);
 });
 
 test('single-file br requires explicit hint and extracts', async () => {
@@ -74,10 +74,10 @@ test('single-file br requires explicit hint and extracts', async () => {
 
   const report = await reader.audit();
   assert.equal(report.isSafe, true);
-  await assertNormalizeUnsupported(reader);
+  assertNormalizationUnavailable(reader);
 });
 
-test('single-file zst extracts and normalizes as unsupported', async () => {
+test('single-file zst extracts without advertising normalization', async () => {
   const payload = await readFixture('hello.txt.zst');
   const reader = await openArchive(payload, { filename: 'hello.txt.zst' });
   assert.equal(reader.format, 'zst');
@@ -90,7 +90,7 @@ test('single-file zst extracts and normalizes as unsupported', async () => {
 
   const report = await reader.audit();
   assert.equal(report.isSafe, true);
-  await assertNormalizeUnsupported(reader);
+  assertNormalizationUnavailable(reader);
 });
 
 test('single-file name inference is deterministic', async () => {
@@ -179,15 +179,8 @@ async function collect(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> 
   return out;
 }
 
-async function assertNormalizeUnsupported(reader: { normalizeToWritable?: (w: WritableStream<Uint8Array>) => Promise<unknown> }) {
-  const normalize = reader.normalizeToWritable?.bind(reader);
-  assert.ok(normalize);
-  await assert.rejects(
-    async () => {
-      await normalize!(new WritableStream<Uint8Array>({ write() {} }));
-    },
-    (err: unknown) => err instanceof ArchiveError && err.code === 'ARCHIVE_UNSUPPORTED_FEATURE'
-  );
+function assertNormalizationUnavailable(reader: { normalizeToWritable?: unknown }) {
+  assert.equal(reader.normalizeToWritable, undefined);
 }
 
 function assertNoSeparators(name: string) {

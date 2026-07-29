@@ -19,13 +19,11 @@ function toWebTransform(duplex: Duplex, signal?: AbortSignal): ReadableWritableP
     if (signal.aborted) {
       duplex.destroy(signal.reason instanceof Error ? signal.reason : new Error('Aborted'));
     } else {
-      signal.addEventListener(
-        'abort',
-        () => {
-          duplex.destroy(signal.reason instanceof Error ? signal.reason : new Error('Aborted'));
-        },
-        { once: true }
-      );
+      const onAbort = () => {
+        duplex.destroy(signal.reason instanceof Error ? signal.reason : new Error('Aborted'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      duplex.once('close', () => signal.removeEventListener('abort', onAbort));
     }
   }
   const { readable, writable } = Duplex.toWeb(duplex);

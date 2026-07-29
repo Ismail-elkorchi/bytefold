@@ -50,10 +50,7 @@ export default [
     rules: baseRules
   },
   {
-    files: [
-      'mod.ts',
-      'support/**/*.ts'
-    ],
+    files: ['mod.ts'],
     languageOptions: {
       parser: tsParser,
       parserOptions: {

@@ -5,13 +5,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   openArchive as openArchiveBase,
-  TarWriter,
   tarToFile,
   zipToFile,
   createArchiveWriter,
-  ArchiveError,
-  ZipError
+  ArchiveError
 } from '../dist/bun/index.js';
+import { TarWriter } from '../dist/tar/index.js';
+import { ZipError } from '../dist/zip/index.js';
 import {
   CompressionError,
   createCompressor,
@@ -736,22 +736,20 @@ bunTest('bun smoke: zip, tar, tgz', async () => {
       throw new Error('tgz writer binary mismatch');
     }
 
-    const gzChunks: Uint8Array[] = [];
-    const gzWritable = new WritableStream<Uint8Array>({
-      write(chunk) {
-        gzChunks.push(chunk);
-      }
-    });
-    const gzWriter = createArchiveWriter('gz', gzWritable);
-    await gzWriter.add('hello.txt', encoder.encode('gz writer'));
-    await gzWriter.close();
-    const gzOutput = concatChunks(gzChunks);
+    const gzOutput = await collect(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode('gz stream'));
+          controller.close();
+        }
+      }).pipeThrough(createCompressor({ algorithm: 'gzip' }))
+    );
     const gzWriterArchive = await openArchive(gzOutput, { filename: 'hello.txt.gz' });
-    if (gzWriterArchive.format !== 'gz') throw new Error('gz writer output not detected');
+    if (gzWriterArchive.format !== 'gz') throw new Error('gzip output not detected');
     for await (const entry of gzWriterArchive.entries()) {
       const data = await collect(await entry.open());
       const text = new TextDecoder().decode(data);
-      if (text !== 'gz writer') throw new Error('gz writer content mismatch');
+      if (text !== 'gz stream') throw new Error('gzip content mismatch');
     }
 
     const caps = getCompressionCapabilities();
@@ -815,6 +813,24 @@ bunTest('bun smoke: zip, tar, tgz', async () => {
       const text = new TextDecoder().decode(roundtrip);
       expect(text).toBe('bytefold-compress-bun');
     }
+    const zstdFirst = await collect(
+      readableFromBytes(encoder.encode('first')).pipeThrough(createCompressor({ algorithm: 'zstd' }))
+    );
+    const zstdSecond = await collect(
+      readableFromBytes(encoder.encode('second')).pipeThrough(createCompressor({ algorithm: 'zstd' }))
+    );
+    const zstdSkippable = new Uint8Array([
+      0x50, 0x2a, 0x4d, 0x18,
+      0x01, 0x00, 0x00, 0x00,
+      0xaa
+    ]);
+    const zstdFramed = concatChunks([zstdSkippable, zstdFirst, zstdSkippable, zstdSecond]);
+    const zstdConcatenated = await collect(
+      chunkReadable(zstdFramed, splitByPattern(zstdFramed.length, [1])).pipeThrough(
+        createDecompressor({ algorithm: 'zstd' })
+      )
+    );
+    expect(new TextDecoder().decode(zstdConcatenated)).toBe('firstsecond');
 
     assertJsonSafe(caps, 'compression capabilities');
 
@@ -1190,7 +1206,7 @@ bunTest('bun smoke: zip, tar, tgz', async () => {
       } catch (err) {
         limitedError = err;
       }
-      if (!(limitedError instanceof CompressionError) || limitedError.code !== 'COMPRESSION_XZ_BUFFER_LIMIT') {
+      if (!(limitedError instanceof CompressionError) || limitedError.code !== 'COMPRESSION_RESOURCE_LIMIT') {
         throw new Error('expected xz buffered-limit failure under strict limit precedence');
       }
       const overrideDecoded = await collect(
@@ -2288,8 +2304,6 @@ bunTest('bun smoke: zip, tar, tgz', async () => {
 
     await assertWriterRoundtrip('tar.br', 'br tar', { format: 'tar.br' });
     await assertWriterRoundtrip('tar.zst', 'zst tar', {});
-    await assertSingleWriterRoundtrip('br', 'br single', { format: 'br', filename: 'hello.txt.br' });
-    await assertSingleWriterRoundtrip('zst', 'zst single', { filename: 'hello.txt.zst' });
 
     const ambiguousRoot = new URL('../test/fixtures/ambiguous/', import.meta.url);
     const expectedIssues = (JSON.parse(
@@ -2446,6 +2460,7 @@ function sortIssues(issues: IssueSummary[]): IssueSummary[] {
 }
 
 async function normalizeToBytes(reader: {
+  format: string;
   normalizeToWritable?: (
     writable: WritableStream<Uint8Array>,
     options?: { isDeterministic?: boolean }
@@ -2465,6 +2480,7 @@ async function normalizeToBytes(reader: {
 
 async function assertAuditNormalizeRoundtrip(
   reader: {
+    format: string;
     audit: (options?: AuditOptions) => Promise<ArchiveAuditReport>;
     normalizeToWritable?: (
       writable: WritableStream<Uint8Array>,
@@ -2501,21 +2517,8 @@ async function assertSingleFileAuditNormalize(
   if (!audit.isSafe) {
     throw new Error('single-file audit report is unsafe');
   }
-  const normalizeToWritable = reader.normalizeToWritable?.bind(reader);
-  if (!normalizeToWritable) throw new Error('normalizeToWritable missing');
-  let error: unknown;
-  try {
-    await normalizeToWritable(new WritableStream<Uint8Array>({ write() {} }));
-  } catch (err) {
-    error = err;
-  }
-  if (!(error instanceof ArchiveError) || error.code !== 'ARCHIVE_UNSUPPORTED_FEATURE') {
-    throw new Error('expected ARCHIVE_UNSUPPORTED_FEATURE for single-file normalize');
-  }
-  const json = error.toJSON();
-  assertJsonSafe(json, 'single-file normalize error');
-  if (!json.message || !json.context || typeof json.context !== 'object') {
-    throw new Error('expected message/context for single-file normalize');
+  if (reader.normalizeToWritable !== undefined) {
+    throw new Error('single-file readers must not advertise normalization');
   }
 }
 
@@ -2543,31 +2546,6 @@ async function assertWriterRoundtrip(
     saw = true;
   }
   if (!saw) throw new Error(`${format} writer missing hello.txt`);
-}
-
-async function assertSingleWriterRoundtrip(
-  format: 'br' | 'zst',
-  text: string,
-  openOptions: { format?: 'br'; filename?: string }
-): Promise<void> {
-  const chunks: Uint8Array[] = [];
-  const writable = new WritableStream<Uint8Array>({
-    write(chunk) {
-      chunks.push(chunk);
-    }
-  });
-  const writer = createArchiveWriter(format, writable);
-  await writer.add('hello.txt', new TextEncoder().encode(text));
-  await writer.close();
-  const archive = await openArchive(concatChunks(chunks), openOptions);
-  let saw = false;
-  for await (const entry of archive.entries()) {
-    const data = await collect(await entry.open());
-    const decoded = new TextDecoder().decode(data);
-    if (decoded !== text) throw new Error(`${format} writer content mismatch`);
-    saw = true;
-  }
-  if (!saw) throw new Error(`${format} writer missing entry`);
 }
 
 function assertBytesEqual(actual: Uint8Array, expected: Uint8Array, label: string): void {

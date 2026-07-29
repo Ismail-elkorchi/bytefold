@@ -16,9 +16,10 @@ const PAYLOAD = (() => {
   return bytes;
 })();
 
-const CASES: Array<{ algorithm: 'gzip' | 'deflate' | 'brotli' | 'zstd' }> = [
+const CASES: Array<{ algorithm: 'gzip' | 'deflate' | 'deflate-raw' | 'brotli' | 'zstd' }> = [
   { algorithm: 'gzip' },
   { algorithm: 'deflate' },
+  { algorithm: 'deflate-raw' },
   { algorithm: 'brotli' },
   { algorithm: 'zstd' }
 ];

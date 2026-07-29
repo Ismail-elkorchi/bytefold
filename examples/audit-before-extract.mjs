@@ -19,29 +19,33 @@ export async function run() {
   ]);
 
   const reader = await openArchive(bytes, { safetyProfile: "untrusted" });
-  const report = await reader.audit();
-  if (!report.isSafe) {
-    throw new Error("Expected audit to pass in fixture example.");
-  }
-  await reader.assertSafe();
+  try {
+    const report = await reader.audit();
+    if (!report.isSafe) {
+      throw new Error("Expected audit to pass in fixture example.");
+    }
+    await reader.assertSafe();
 
-  const extracted = [];
-  for await (const entry of reader.entries()) {
-    if (entry.isDirectory || entry.isSymlink) continue;
-    const contentBytes = await streamToUint8Array(await entry.open());
-    extracted.push({
-      name: entry.name,
-      bytes: contentBytes.length,
-    });
-  }
+    const extracted = [];
+    for await (const entry of reader.entries()) {
+      if (entry.isDirectory || entry.isSymlink) continue;
+      const contentBytes = await streamToUint8Array(await entry.open());
+      extracted.push({
+        name: entry.name,
+        bytes: contentBytes.length,
+      });
+    }
 
-  const payload = {
-    isSuccessful: true,
-    isSafe: report.isSafe,
-    extracted,
-  };
-  console.log(JSON.stringify(payload, null, 2));
-  return payload;
+    const payload = {
+      isSuccessful: true,
+      isSafe: report.isSafe,
+      extracted,
+    };
+    console.log(JSON.stringify(payload, null, 2));
+    return payload;
+  } finally {
+    await reader.close();
+  }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

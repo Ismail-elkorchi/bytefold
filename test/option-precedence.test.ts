@@ -139,7 +139,7 @@ test('createDecompressor: explicit options override limits, safetyProfile behavi
           })
         )
       ),
-    (err: unknown) => err instanceof CompressionError && err.code === 'COMPRESSION_XZ_BUFFER_LIMIT'
+    (err: unknown) => err instanceof CompressionError && err.code === 'COMPRESSION_RESOURCE_LIMIT'
   );
 
   await assert.doesNotReject(async () => {

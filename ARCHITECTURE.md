@@ -3,10 +3,11 @@
 Explanation of module boundaries, data flow, and tradeoffs.
 
 ## Module map
-- `src/index.ts`: top-level archive detection and orchestration.
-- `src/archive/**`: archive APIs, detection, audit, normalize, and extract workflows.
+- `src/index.ts`: small public façade for unified archive and compression operations.
+- `src/archive/index.ts`: archive façade; contracts, opening, writing, and runtime transport coordination live in separate modules under `src/archive/**`.
 - `src/zip/**`, `src/tar/**`: format-specific parsing and writing.
-- `src/compress/**`, `src/compression/**`: compression APIs and pure-js codecs (xz, bzip2, deflate64).
+- `src/compress/**`: public compression façade, capability policy, and transform orchestration.
+- `src/compression/**`: backend selection and pure-JS codecs (XZ, bzip2, Deflate64).
 - `src/streams/**`: stream utilities, adapters, and emission invariants.
 - `src/node/**`, `src/deno/**`, `src/bun/**`: runtime-specific adapters (opt-in entrypoints).
 
@@ -25,6 +26,8 @@ Explanation of module boundaries, data flow, and tradeoffs.
   over native-addon peak throughput.
 - Runtime adapters are opt-in entrypoints to keep default imports free from
   `node:*` coupling.
+- Format-specific APIs are opt-in subpaths; root and runtime façade entrypoints
+  do not duplicate the full ZIP/TAR export surfaces.
 - Safety profiles bias toward explicit typed failures for untrusted input rather
   than permissive best-effort extraction.
 
@@ -38,3 +41,5 @@ Explanation of module boundaries, data flow, and tradeoffs.
 - Pure-js codecs must not depend on `src/node/**`.
 - Format-specific modules must not import test or script code.
 - Compression core must not depend on archive orchestration.
+- Public option types must not carry private runtime state; adapters pass
+  seekability and preflight data through internal context APIs.

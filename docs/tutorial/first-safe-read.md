@@ -16,14 +16,18 @@ import { openArchive } from "@ismail-elkorchi/bytefold";
 
 const bytes = await readFile("./archive.zip");
 const reader = await openArchive(bytes, { safetyProfile: "untrusted" });
-const report = await reader.audit();
-if (!report.isSafe) throw new Error("audit failed");
+try {
+  const report = await reader.audit();
+  if (!report.isSafe) throw new Error("audit failed");
 
-await reader.assertSafe();
-for await (const entry of reader.entries()) {
-  if (entry.isDirectory || entry.isSymlink) continue;
-  const payload = new Uint8Array(await new Response(await entry.open()).arrayBuffer());
-  console.log(entry.name, payload.byteLength);
+  await reader.assertSafe();
+  for await (const entry of reader.entries()) {
+    if (entry.isDirectory || entry.isSymlink) continue;
+    const payload = new Uint8Array(await new Response(await entry.open()).arrayBuffer());
+    console.log(entry.name, payload.byteLength);
+  }
+} finally {
+  await reader.close();
 }
 ```
 

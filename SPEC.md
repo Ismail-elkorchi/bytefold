@@ -21,11 +21,14 @@ The npm export surface is covered by `test/export-surface.test.ts`.
 - `@ismail-elkorchi/bytefold/deno`
 - `@ismail-elkorchi/bytefold/bun`
 - `@ismail-elkorchi/bytefold/web`
-- `@ismail-elkorchi/bytefold/support`
+
+The package root and runtime entrypoints expose unified archive/compression
+operations and transport helpers. ZIP/TAR classes, format errors, codec
+registration, and format-specific types are exposed only by `/zip`,
+`/node/zip`, and `/tar`.
 
 ### jsr (jsr.json exports)
 - `@ismail-elkorchi/bytefold`
-- `@ismail-elkorchi/bytefold/support`
 
 ## Behavior guarantees
 
@@ -33,7 +36,7 @@ The npm export surface is covered by `test/export-surface.test.ts`.
 - Default, archive, compression, ZIP, TAR, Deno, Bun, and Web entrypoints do not import `node:*` during module evaluation.
 - Enqueued stream chunks remain immutable, and streaming decompression is independent of input chunk boundaries.
 - Audit, normalization, decompression, and extraction enforce documented input, output, dictionary, entry-count, and compression-ratio limits without emitting beyond configured ceilings.
-- Errors and reports use versioned JSON shapes. Error context cannot replace top-level error fields.
+- Errors and reports use exported TypeScript shapes and JSON-safe values. Error context cannot replace top-level error fields.
 - ZIP and TAR normalization is deterministic. Lossless ZIP normalization preserves compressed bytes where documented.
 - Extraction rejects traversal, escaping symlinks, collisions, and pre-existing file-system targets without modifying existing host content.
 - Runtime URL readers require HTTPS unless a Node, Deno, or Bun caller explicitly opts into HTTP. The Web entrypoint is always HTTPS-only.
@@ -42,6 +45,8 @@ The npm export surface is covered by `test/export-surface.test.ts`.
 - XZ decoding validates stream checks, filter chains, indexes, concatenation, padding, and resource ceilings. Corrupt XZ extraction is atomic.
 - Blob inputs remain bounded; ZIP blobs use random access, while other formats use bounded buffering.
 - ZIP password support exists for compatibility, not as a confidentiality guarantee. Traditional ZipCrypto is weak.
+- Every `ArchiveReader` exposes `close()` for a uniform lifecycle contract. `normalizeToWritable` is present only when the detected format can normalize.
+- `createArchiveWriter` accepts only archive/container formats in `ArchiveWriterFormat`, requires an explicit entry source, and constrains façade-owned writer and entry options from the literal format. Options are flat; advanced format controls stay on `/zip` or `/tar`. Raw gzip, Brotli, and Zstandard output uses `createCompressor`.
 
 ## TypeScript contract
 
@@ -55,7 +60,15 @@ The npm export surface is covered by `test/export-surface.test.ts`.
 - Explicit `limits` override only the supplied fields; all other limits continue to come from the selected safety profile. (tests: `test/option-precedence.test.ts`, `test/audit.test.ts`, `test/archive-resource-limit-proofs.test.ts`)
 
 ## Gzip support details
-- Header CRC (FHCRC) is validated per RFC 1952 (`https://www.rfc-editor.org/rfc/rfc1952`). (tests: `test/gzip-fhcrc.test.ts`, `test/deno.smoke.ts`, `test/bun.smoke.ts`)
+- Fixed header fields, reserved flags, optional-field bounds, ISO-8859-1 FNAME bytes, and header CRC (FHCRC) are handled per RFC 1952 (`https://www.rfc-editor.org/rfc/rfc1952`) before backend decompression. (tests: `test/gzip-fhcrc.test.ts`, `test/gzip-header-options.test.ts`, `test/deno.smoke.ts`, `test/bun.smoke.ts`)
+
+## Deflate64 support details
+- ZIP method 9 decoding uses a 64 KiB window and the Deflate64 distance and length-code semantics described by the checked-in APPNOTE references.
+- Dynamic Huffman trees are validated for declared counts, repeat overruns, over-subscription, a required end-of-block symbol, and the literal-only single-zero-distance-code form. Parsing is independent of input chunk boundaries, and bytes after the final compressed block are rejected. (tests: `test/deflate64.test.ts`, `test/deflate64-retention.test.ts`)
+
+## Bzip2 support details
+- Non-randomized bzip2 streams and concatenated members are decoded with block and combined CRC validation. Obsolete randomized blocks are rejected rather than carrying a legacy compatibility decoder.
+- Empty, truncated, malformed-Huffman, oversized-run, trailing-data, and resource-limit failures are rejected with typed compression errors. (tests: `test/bzip2.test.ts`, `test/single-file-formats.test.ts`)
 
 ## XZ support details
 - Checks supported: none (0x00), CRC32 (0x01), CRC64 (0x04), SHA-256 (0x0A). (tests: `test/xz-utils-conformance.test.ts`, `test/xz-bcj-filters.test.ts`, `test/xz-thirdparty.test.ts`)
@@ -63,13 +76,14 @@ The npm export surface is covered by `test/export-surface.test.ts`.
 - BCJ filter properties are size 0 or 4 bytes with alignment enforced; BCJ filters cannot be last. (tests: `test/xz-bcj-filters.test.ts`)
 - Mixed chains (Delta -> BCJ -> LZMA2) are supported; non-LZMA2 filters apply in reverse order during decode. (tests: `test/xz-mixed-filters.test.ts`)
 - BCJ start offsets are interpreted per stream (reset at concatenation) and applied as provided in filter properties. (tests: `test/xz-bcj-filters.test.ts`, `test/xz-concat-bcj.test.ts`)
+- VLIs must use their canonical shortest encoding, reserved LZMA2 dictionary-property bits must be zero, and LZMA range-coded chunks must have valid initialization and termination state. (tests: `test/xz-utils-conformance.test.ts`, `test/xz-vli-boundaries.test.ts`)
 
 ## XZ Filter IDs — Sources of Truth
 - Filter IDs 0x04..0x09 are grounded in `specs/xz-file-format.txt` (Filter IDs table).
 - Filter IDs 0x0A (ARM64) and 0x0B (RISC-V) are grounded in `specs/xz-filter-ids.md`.
 
 ## Support matrix (format × operation × runtime)
-Legend: ✅ supported · ❌ unsupported (error code in cell) · ⚠ explicit hint required · 🟦 capability-gated (throws `COMPRESSION_UNSUPPORTED_ALGORITHM` when missing).
+Legend: ✅ supported · — capability absent from the typed façade · ⚠ explicit hint required · 🟦 capability-gated (throws `COMPRESSION_UNSUPPORTED_ALGORITHM` when missing).
 
 ### Node (>=24)
 | Format | Detect | List | Audit | Extract | Normalize | Write |
@@ -77,15 +91,15 @@ Legend: ✅ supported · ❌ unsupported (error code in cell) · ⚠ explicit hi
 | zip | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | tar | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | tgz / tar.gz | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| gz | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | ✅ |
-| tar.bz2 | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FORMAT`) |
-| bz2 | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | ❌ (`ARCHIVE_UNSUPPORTED_FORMAT`) |
-| tar.xz | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FORMAT`) |
-| xz | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | ❌ (`ARCHIVE_UNSUPPORTED_FORMAT`) |
+| gz | ✅ | ✅ | ✅ | ✅ | — | — |
+| tar.bz2 | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| bz2 | ✅ | ✅ | ✅ | ✅ | — | — |
+| tar.xz | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| xz | ✅ | ✅ | ✅ | ✅ | — | — |
 | tar.zst | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| zst | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | ✅ |
+| zst | ✅ | ✅ | ✅ | ✅ | — | — |
 | tar.br | ⚠ (format: `tar.br` or filename) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| br | ⚠ (format: `br` or filename) | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | ✅ |
+| br | ⚠ (format: `br` or filename) | ✅ | ✅ | ✅ | — | — |
 
 ### Deno
 | Format | Detect | List | Audit | Extract | Normalize | Write |
@@ -93,15 +107,15 @@ Legend: ✅ supported · ❌ unsupported (error code in cell) · ⚠ explicit hi
 | zip | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | tar | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | tgz / tar.gz | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| gz | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | ✅ |
-| tar.bz2 | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FORMAT`) |
-| bz2 | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | ❌ (`ARCHIVE_UNSUPPORTED_FORMAT`) |
-| tar.xz | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FORMAT`) |
-| xz | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | ❌ (`ARCHIVE_UNSUPPORTED_FORMAT`) |
-| tar.zst | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) |
-| zst | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) |
-| tar.br | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) |
-| br | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) | ❌ (`COMPRESSION_UNSUPPORTED_ALGORITHM`) |
+| gz | ✅ | ✅ | ✅ | ✅ | — | — |
+| tar.bz2 | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| bz2 | ✅ | ✅ | ✅ | ✅ | — | — |
+| tar.xz | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| xz | ✅ | ✅ | ✅ | ✅ | — | — |
+| tar.zst | 🟦 | 🟦 | 🟦 | 🟦 | 🟦 | 🟦 |
+| zst | 🟦 | 🟦 | 🟦 | 🟦 | — | — |
+| tar.br | ⚠ (format: `tar.br` or filename; 🟦 when Brotli streams are unavailable) | 🟦 | 🟦 | 🟦 | 🟦 | 🟦 |
+| br | ⚠ (format: `br` or filename; 🟦 when Brotli streams are unavailable) | 🟦 | 🟦 | 🟦 | — | — |
 
 ### Bun
 | Format | Detect | List | Audit | Extract | Normalize | Write |
@@ -109,15 +123,15 @@ Legend: ✅ supported · ❌ unsupported (error code in cell) · ⚠ explicit hi
 | zip | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | tar | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | tgz / tar.gz | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| gz | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | ✅ |
-| tar.bz2 | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FORMAT`) |
-| bz2 | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | ❌ (`ARCHIVE_UNSUPPORTED_FORMAT`) |
-| tar.xz | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FORMAT`) |
-| xz | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | ❌ (`ARCHIVE_UNSUPPORTED_FORMAT`) |
+| gz | ✅ | ✅ | ✅ | ✅ | — | — |
+| tar.bz2 | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| bz2 | ✅ | ✅ | ✅ | ✅ | — | — |
+| tar.xz | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| xz | ✅ | ✅ | ✅ | ✅ | — | — |
 | tar.zst | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| zst | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | ✅ |
+| zst | ✅ | ✅ | ✅ | ✅ | — | — |
 | tar.br | ⚠ (format: `tar.br` or filename) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| br | ⚠ (format: `br` or filename) | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | ✅ |
+| br | ⚠ (format: `br` or filename) | ✅ | ✅ | ✅ | — | — |
 
 ### Web (Browser)
 | Format | Detect | List | Audit | Extract | Normalize | Write |
@@ -125,17 +139,17 @@ Legend: ✅ supported · ❌ unsupported (error code in cell) · ⚠ explicit hi
 | zip | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | tar | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | tgz / tar.gz | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| gz | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | ✅ |
-| tar.bz2 | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FORMAT`) |
-| bz2 | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | ❌ (`ARCHIVE_UNSUPPORTED_FORMAT`) |
-| tar.xz | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FORMAT`) |
-| xz | ✅ | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | ❌ (`ARCHIVE_UNSUPPORTED_FORMAT`) |
+| gz | ✅ | ✅ | ✅ | ✅ | — | — |
+| tar.bz2 | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| bz2 | ✅ | ✅ | ✅ | ✅ | — | — |
+| tar.xz | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| xz | ✅ | ✅ | ✅ | ✅ | — | — |
 | tar.zst | 🟦 | 🟦 | 🟦 | 🟦 | 🟦 | 🟦 |
-| zst | 🟦 | 🟦 | 🟦 | 🟦 | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | 🟦 |
-| tar.br | ⚠ (format: `tar.br` or filename; 🟦 on runtimes without brotli streams) | ✅ | ✅ | ✅ | ✅ | 🟦 |
-| br | ⚠ (format: `br` or filename; 🟦 on runtimes without brotli streams) | ✅ | ✅ | ✅ | ❌ (`ARCHIVE_UNSUPPORTED_FEATURE`) | 🟦 |
+| zst | 🟦 | 🟦 | 🟦 | 🟦 | — | — |
+| tar.br | ⚠ (format: `tar.br` or filename; 🟦 when Brotli streams are unavailable) | 🟦 | 🟦 | 🟦 | 🟦 | 🟦 |
+| br | ⚠ (format: `br` or filename; 🟦 when Brotli streams are unavailable) | 🟦 | 🟦 | 🟦 | — | — |
 
-Matrix proofs: `test/archive.test.ts`, `test/bun.smoke.ts`, `test/deno.smoke.ts`, `test/xz.test.ts`, `test/bzip2.test.ts`, `test/tar-xz.test.ts`, `test/single-file-formats.test.ts`, `test/archive-writer-proof.test.ts`, `test/audit-normalize-proof.test.ts`, `test/support-matrix-behavior.test.ts`, `test/web-adapter.test.ts`, `test/web-writer-roundtrip.test.ts`.
+Matrix proofs: `test/archive.test.ts`, `test/bun.smoke.ts`, `test/deno.smoke.ts`, `test/xz.test.ts`, `test/bzip2.test.ts`, `test/tar-xz.test.ts`, `test/single-file-formats.test.ts`, `test/archive-writer-proof.test.ts`, `test/audit-normalize-proof.test.ts`, `test/archive-capability-behavior.test.ts`, `test/web-adapter.test.ts`, `test/web-writer-roundtrip.test.ts`.
 Write proofs: `test/archive-writer-proof.test.ts`, `test/archive.test.ts`, `test/bun.smoke.ts`, `test/deno.smoke.ts`, `test/web-writer-roundtrip.test.ts`.
 Write-negative proofs: `test/archive-writer-proof.test.ts`, `test/deno.smoke.ts`.
 
@@ -151,7 +165,7 @@ Write-negative proofs: `test/archive-writer-proof.test.ts`, `test/deno.smoke.ts`
   - `getCompressionCapabilities()` probes `CompressionStream` and `DecompressionStream` constructor acceptance independently for algorithm strings `gzip`, `deflate`, `deflate-raw`, `brotli`, and `zstd`;
   - each algorithm reports `canCompress` and `canDecompress` truthfully per constructor acceptance; unsupported modes surface `COMPRESSION_UNSUPPORTED_ALGORITHM` when requested;
   - pure-JS decode support remains for `bzip2` and `xz`;
-  - when either web compression constructor is missing, `limitations` includes an explicit missing-constructor message. (tests: `test/compress-runtime-web.test.ts`, `test/support-matrix-behavior.test.ts`)
+  - when either web compression constructor is missing, `limitations` includes an explicit missing-constructor message. (tests: `test/compress-runtime-web.test.ts`, `test/archive-capability-behavior.test.ts`)
 - Runtime detection for capabilities uses `runtime: "web"` when Bun/Deno/Node markers are absent and either web compression global exists (`CompressionStream` or `DecompressionStream`). (tests: `test/compress-runtime-web.test.ts`)
 
 ## Single-file compressed formats: entry naming
@@ -178,9 +192,10 @@ Naming is deterministic and sanitized to a single path segment. (tests: `test/si
 ## Security model (name collisions)
 - Unicode normalization collisions are rejected in audit/normalize/extract because filesystem normalization differs across platforms, and accepting them can cause nondeterministic overwrites. (tests: `test/unicode-collision.test.ts`)
 
-## Concatenation semantics (gzip, bzip2)
+## Concatenation semantics (gzip, bzip2, zstd)
 - Gzip concatenated members decode sequentially across Node, Deno, and Bun. (tests: `test/single-file-formats.test.ts`, `test/bun.smoke.ts`, `test/deno.smoke.ts`)
 - Bzip2 concatenated streams decode sequentially across runtimes. (tests: `test/single-file-formats.test.ts`, `test/bun.smoke.ts`, `test/deno.smoke.ts`)
+- Zstandard standard frames decode sequentially and skippable frames are ignored, including when frame boundaries split across input chunks. Archive detection accepts streams beginning with skippable metadata. (tests: `test/compress.test.ts`, `test/archive.test.ts`)
 
 ## Resource ceilings
 - Defaults (single source: `src/limits.ts`): `maxXzDictionaryBytes = 64 MiB` (`untrusted`: 32 MiB), `maxXzBufferedBytes = 1 MiB`, `maxXzIndexRecords = 1,000,000` (`untrusted`: 200,000), `maxXzIndexBytes = 64 MiB` (`untrusted`: 16 MiB), `maxXzPreflightBlockHeaders = 1024` (`untrusted`: 256), `maxZipCentralDirectoryBytes = 64 MiB` (`untrusted`: 16 MiB), `maxZipCommentBytes = 65,535` (`untrusted`: 16,384), `maxZipEocdSearchBytes = 65,558`, `maxBzip2BlockSize = 9`. (tests: `test/resource-ceilings.test.ts`, `test/xz-index-limits.test.ts`, `test/xz-seekable-preflight.test.ts`, `test/zip-seekable-preflight.test.ts`)
@@ -195,6 +210,7 @@ Naming is deterministic and sanitized to a single path segment. (tests: `test/si
   - `createArchiveWriter(...)`: no `safetyProfile`/`limits` API exists for writer creation; precedence is not applicable. (tests: `test/archive.test.ts`, `test/archive-writer-proof.test.ts`)
 - Audit preflight: bzip2 block size and xz dictionary size are checked from headers and reported as `COMPRESSION_RESOURCE_LIMIT` without full decompression. (tests: `test/resource-ceilings.test.ts`, `test/deno.smoke.ts`, `test/bun.smoke.ts`, `test/xz-seekable-preflight.test.ts`)
 - `maxTotalDecompressedBytes` enforces output ceilings for gzip/deflate/brotli/zstd with `COMPRESSION_RESOURCE_LIMIT` and no output beyond the limit. (tests: `test/compression-resource-limits.test.ts`)
+- All decompression ceilings, including XZ buffered-input/index/output/ratio limits and bzip2 output/ratio limits, fail with `COMPRESSION_RESOURCE_LIMIT`. XZ index record and byte limits are cumulative across concatenated streams and enforced during direct decompressor use, independently of archive preflight. Limit values must be non-negative safe integers (or `bigint` for byte limits), and ratios must be positive and finite. (tests: `test/compress.test.ts`, `test/bzip2.test.ts`, `test/xz-utils-conformance.test.ts`, `test/option-precedence.test.ts`)
 
 ## Concatenation and resource ceilings
 - XZ: preflight scans concatenated streams using stream headers + Index records (no payload decompression), applies Index ceilings across the concatenation, and scans Block Headers to enforce dictionary limits up to `maxXzPreflightBlockHeaders` per stream. If block count exceeds the limit, audit emits `COMPRESSION_RESOURCE_PREFLIGHT_INCOMPLETE` (info) with `requiredBlockHeaders` + `limitBlockHeaders`, and dictionary limits remain enforced during decode. (tests: `test/resource-ceilings.test.ts`, `test/xz-index-limits.test.ts`, `test/xz-seekable-preflight.test.ts`, `test/deno.smoke.ts`, `test/bun.smoke.ts`)

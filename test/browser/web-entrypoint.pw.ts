@@ -168,10 +168,10 @@ test('browser web: writer roundtrip zip store-only and tar', async ({ page }) =>
             ['hello.txt', entryBytes],
             ['nested/hello.txt', entryBytes]
           ],
-          { zip: { defaultMethod: 0 } }
+          { defaultMethod: 0 }
         );
         const tarBytes = await writeArchiveBytes(bytefold, 'tar', [['hello.txt', entryBytes]], {
-          tar: { isDeterministic: true }
+          isDeterministic: true
         });
 
         const zipArchive = await bytefold.openArchive(new Blob([toOwnedArrayBuffer(zipBytes)]), { format: 'zip' });
@@ -559,7 +559,7 @@ async function buildZipFixture(helloBytes: Uint8Array): Promise<Uint8Array> {
     }
   });
 
-  const writer = createArchiveWriter('zip', writable, { zip: { defaultMethod: 0 } });
+  const writer = createArchiveWriter('zip', writable, { defaultMethod: 0 });
   await writer.add('hello.txt', helloBytes);
   await writer.add('nested/hello.txt', helloBytes);
   await writer.close();

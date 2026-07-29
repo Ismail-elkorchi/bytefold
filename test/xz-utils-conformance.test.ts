@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { CompressionError, createDecompressor } from '@ismail-elkorchi/bytefold/compress';
-import { ArchiveError, extractAll } from '@ismail-elkorchi/bytefold/node';
+import { ArchiveError, extractAll, openArchive } from '@ismail-elkorchi/bytefold/node';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -46,6 +46,44 @@ test('xz utils fixtures: good streams decode', async () => {
     const data = await readFixture(name);
     const output = await decompressBytes(data, 64);
     assert.ok(output instanceof Uint8Array, name);
+  }
+});
+
+test('xz rejects non-canonical VLI encodings in block headers', async () => {
+  const data = new Uint8Array(await readFile(HELLO_XZ));
+  const malformed = data.slice();
+  malformed.set([0xa1, 0x00, 0x01, 0x16, 0x00, 0x00], 14);
+  writeUint32LE(malformed, 20, crc32(malformed.subarray(12, 20)));
+
+  await assert.rejects(
+    () => decompressBytes(malformed, 1),
+    (err: unknown) =>
+      err instanceof CompressionError && err.code === 'COMPRESSION_XZ_BAD_DATA'
+  );
+});
+
+test('xz rejects reserved LZMA2 dictionary-property bits', async () => {
+  const data = new Uint8Array(await readFile(HELLO_XZ));
+  const malformed = data.slice();
+  malformed[16] = malformed[16]! | 0x40;
+  writeUint32LE(malformed, 20, crc32(malformed.subarray(12, 20)));
+
+  await assert.rejects(
+    () => decompressBytes(malformed, 1),
+    (err: unknown) =>
+      err instanceof CompressionError && err.code === 'COMPRESSION_XZ_BAD_DATA'
+  );
+});
+
+test('xz SHA-256 checks are treated as verified in compatible mode', async () => {
+  const data = await readFixture('good-1-check-sha256.xz');
+  const reader = await openArchive(data, { format: 'xz', safetyProfile: 'compatible' });
+  assert.equal(
+    reader.detection?.notes.some((note) => note.includes('not verified')),
+    false
+  );
+  for await (const entry of reader.entries()) {
+    assert.ok((await collect(await entry.open())).length > 0);
   }
 });
 
@@ -133,14 +171,14 @@ test('xz streaming outputs before full input and stays bounded', async () => {
   assert.ok(sawEarlyOutput);
 });
 
-test('xz buffered input limit triggers typed error', async () => {
+test('xz zero buffered-input ceiling is enforced without silently clamping it', async () => {
   const data = await readFixture('good-2-lzma2.xz');
-  const decompressor = createDecompressor({ algorithm: 'xz', maxBufferedInputBytes: 4 });
+  const decompressor = createDecompressor({ algorithm: 'xz', maxBufferedInputBytes: 0 });
   await assert.rejects(
     async () => {
-      await collect(chunkStream(data, 4).pipeThrough(decompressor));
+      await collect(chunkStream(data, 1).pipeThrough(decompressor));
     },
-    (err: unknown) => err instanceof CompressionError && err.code === 'COMPRESSION_XZ_BUFFER_LIMIT'
+    (err: unknown) => err instanceof CompressionError && err.code === 'COMPRESSION_RESOURCE_LIMIT'
   );
 });
 
@@ -153,6 +191,81 @@ test('xz dictionary limit rejects oversize dictionaries', async () => {
     },
     (err: unknown) => err instanceof CompressionError && err.code === 'COMPRESSION_RESOURCE_LIMIT'
   );
+});
+
+test('xz output ceilings use the shared resource-limit contract', async () => {
+  const data = await readFixture('good-1-check-crc64.xz');
+  await assert.rejects(
+    () =>
+      collect(
+        chunkStream(data, 1).pipeThrough(
+          createDecompressor({ algorithm: 'xz', maxOutputBytes: 0 })
+        )
+      ),
+    (err: unknown) =>
+      err instanceof CompressionError && err.code === 'COMPRESSION_RESOURCE_LIMIT'
+  );
+});
+
+test('xz decoder enforces index record and byte ceilings without archive preflight', async () => {
+  const data = await readFixture('good-1-check-crc64.xz');
+  const cases = [
+    { limits: { maxXzIndexRecords: 0 }, contextKey: 'limitIndexRecords' },
+    { limits: { maxXzIndexBytes: 1 }, contextKey: 'limitIndexBytes' }
+  ] as const;
+
+  for (const { limits, contextKey } of cases) {
+    await assert.rejects(
+      () =>
+        collect(
+          chunkStream(data, 1).pipeThrough(
+            createDecompressor({ algorithm: 'xz', limits })
+          )
+        ),
+      (err: unknown) =>
+        err instanceof CompressionError &&
+        err.code === 'COMPRESSION_RESOURCE_LIMIT' &&
+        err.context?.[contextKey] !== undefined
+    );
+  }
+});
+
+test('xz decoder applies index ceilings cumulatively across concatenated streams', async () => {
+  const data = await readFixture('good-1-check-crc64.xz');
+  const concatenated = concatBytes([data, data]);
+  const singleIndexBytes = (readUint32LE(data, data.length - 8) + 1) * 4;
+  const cases = [
+    { limits: { maxXzIndexRecords: 1 }, contextKey: 'limitIndexRecords' },
+    { limits: { maxXzIndexBytes: singleIndexBytes }, contextKey: 'limitIndexBytes' }
+  ] as const;
+
+  for (const { limits, contextKey } of cases) {
+    await assert.rejects(
+      () =>
+        collect(
+          chunkStream(concatenated, 1).pipeThrough(
+            createDecompressor({ algorithm: 'xz', limits })
+          )
+        ),
+      (err: unknown) =>
+        err instanceof CompressionError &&
+        err.code === 'COMPRESSION_RESOURCE_LIMIT' &&
+        err.context?.[contextKey] !== undefined
+    );
+  }
+});
+
+test('xz handles large finite compression-ratio ceilings without numeric overflow', async () => {
+  const data = await readFixture('good-1-check-crc64.xz');
+  const output = await collect(
+    chunkStream(data, 1).pipeThrough(
+      createDecompressor({
+        algorithm: 'xz',
+        maxCompressionRatio: Number.MAX_VALUE
+      })
+    )
+  );
+  assert.ok(output.length > 0);
 });
 
 test('xz concatenated streams decode sequentially', async () => {
@@ -319,4 +432,31 @@ function concatBytes(chunks: Uint8Array[], total?: number): Uint8Array {
 
 function sha256Hex(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc & 1) !== 0 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function writeUint32LE(buffer: Uint8Array, offset: number, value: number): void {
+  buffer[offset] = value & 0xff;
+  buffer[offset + 1] = (value >>> 8) & 0xff;
+  buffer[offset + 2] = (value >>> 16) & 0xff;
+  buffer[offset + 3] = (value >>> 24) & 0xff;
+}
+
+function readUint32LE(buffer: Uint8Array, offset: number): number {
+  return (
+    buffer[offset]! |
+    (buffer[offset + 1]! << 8) |
+    (buffer[offset + 2]! << 16) |
+    (buffer[offset + 3]! << 24)
+  ) >>> 0;
 }

@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { ArchiveError, openArchive, TarReader, TarWriter, createArchiveWriter } from '@ismail-elkorchi/bytefold';
+import { ArchiveError, openArchive, createArchiveWriter } from '@ismail-elkorchi/bytefold';
 import { createCompressor, getCompressionCapabilities } from '@ismail-elkorchi/bytefold/compress';
+import { TarReader, TarWriter } from '@ismail-elkorchi/bytefold/tar';
 
 const encoder = new TextEncoder();
 
@@ -103,6 +104,9 @@ test('createArchiveWriter (zip) roundtrip', async () => {
 
   const reader = await openArchive(zipBytes);
   assert.equal(reader.format, 'zip');
+  assert.equal(typeof reader.close, 'function');
+  assert.equal(typeof reader.normalizeToWritable, 'function');
+  await reader.close();
 });
 
 test('openArchive supports Blob ZIP input and reports blob inputKind', async () => {
@@ -132,21 +136,21 @@ test('openArchive supports Blob ZIP input and reports blob inputKind', async () 
 });
 
 test('openArchive supports Blob non-zip input', async () => {
-  const chunks: Uint8Array[] = [];
-  const writable = new WritableStream<Uint8Array>({
-    write(chunk) {
-      chunks.push(chunk);
-    }
-  });
-  const writer = createArchiveWriter('gz', writable);
-  await writer.add('hello.txt', encoder.encode('blob gz'));
-  await writer.close();
-  const gzBytes = concatChunks(chunks);
+  const gzBytes = await collect(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('blob gz'));
+        controller.close();
+      }
+    }).pipeThrough(createCompressor({ algorithm: 'gzip' }))
+  );
 
   const reader = await openArchive(new Blob([blobPartFromBytes(gzBytes)], { type: 'application/gzip' }), {
     filename: 'hello.txt.gz'
   });
   assert.equal(reader.format, 'gz');
+  assert.equal(typeof reader.close, 'function');
+  assert.equal(reader.normalizeToWritable, undefined);
   assert.equal(reader.detection?.inputKind, 'blob');
   const entries: string[] = [];
   for await (const entry of reader.entries()) {
@@ -155,12 +159,13 @@ test('openArchive supports Blob non-zip input', async () => {
     assert.equal(new TextDecoder().decode(data), 'blob gz');
   }
   assert.deepEqual(entries, ['hello.txt']);
+  await reader.close();
 });
 
 test('openArchive detects tar.zst', async () => {
   const caps = getCompressionCapabilities();
   if (!caps.algorithms.zstd.canCompress || !caps.algorithms.zstd.canDecompress) {
-    assert.fail('zstd support is required by the support matrix; update runtime policy or SPEC.md if unavailable');
+    assert.fail('zstd support is required by SPEC.md; update runtime policy or the contract if unavailable');
   }
   const chunks: Uint8Array[] = [];
   const writable = new WritableStream<Uint8Array>({
@@ -172,8 +177,12 @@ test('openArchive detects tar.zst', async () => {
   await writer.add('hello.txt', encoder.encode('zstd tar'));
   await writer.close();
   const tzstBytes = concatChunks(chunks);
+  const skippableFrame = new Uint8Array([
+    0x50, 0x2a, 0x4d, 0x18,
+    0x00, 0x00, 0x00, 0x00
+  ]);
 
-  const reader = await openArchive(tzstBytes);
+  const reader = await openArchive(concatChunks([skippableFrame, tzstBytes]));
   assert.equal(reader.format, 'tar.zst');
   assert.ok(reader.detection);
   assert.equal(reader.detection?.detected.container, 'tar');
@@ -191,7 +200,7 @@ test('openArchive detects tar.zst', async () => {
 test('openArchive does not auto-detect tar.br without hint', async () => {
   const caps = getCompressionCapabilities();
   if (!caps.algorithms.brotli.canCompress || !caps.algorithms.brotli.canDecompress) {
-    assert.fail('brotli support is required by the support matrix; update runtime policy or SPEC.md if unavailable');
+    assert.fail('brotli support is required by SPEC.md; update runtime policy or the contract if unavailable');
   }
   const chunks: Uint8Array[] = [];
   const writable = new WritableStream<Uint8Array>({
@@ -212,7 +221,7 @@ test('openArchive does not auto-detect tar.br without hint', async () => {
 test('openArchive detects tar.br with explicit hint', async () => {
   const caps = getCompressionCapabilities();
   if (!caps.algorithms.brotli.canCompress || !caps.algorithms.brotli.canDecompress) {
-    assert.fail('brotli support is required by the support matrix; update runtime policy or SPEC.md if unavailable');
+    assert.fail('brotli support is required by SPEC.md; update runtime policy or the contract if unavailable');
   }
   const chunks: Uint8Array[] = [];
   const writable = new WritableStream<Uint8Array>({
@@ -243,7 +252,7 @@ test('openArchive detects tar.br with explicit hint', async () => {
 test('openArchive reads tar.zst fixture', async () => {
   const caps = getCompressionCapabilities();
   if (!caps.algorithms.zstd.canCompress || !caps.algorithms.zstd.canDecompress) {
-    assert.fail('zstd support is required by the support matrix; update runtime policy or SPEC.md if unavailable');
+    assert.fail('zstd support is required by SPEC.md; update runtime policy or the contract if unavailable');
   }
   const bytes = new Uint8Array(await readFile(new URL('../test/fixtures/fixture.tar.zst', import.meta.url)));
   const reader = await openArchive(bytes);
@@ -260,7 +269,7 @@ test('openArchive reads tar.zst fixture', async () => {
 test('openArchive reads tar.br fixture with explicit hint', async () => {
   const caps = getCompressionCapabilities();
   if (!caps.algorithms.brotli.canCompress || !caps.algorithms.brotli.canDecompress) {
-    assert.fail('brotli support is required by the support matrix; update runtime policy or SPEC.md if unavailable');
+    assert.fail('brotli support is required by SPEC.md; update runtime policy or the contract if unavailable');
   }
   const bytes = new Uint8Array(await readFile(new URL('../test/fixtures/fixture.tar.br', import.meta.url)));
   const reader = await openArchive(bytes, { format: 'tar.br' });

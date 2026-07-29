@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import zlib from 'node:zlib';
 import fc from 'fast-check';
-import { TarReader, openArchive } from '@ismail-elkorchi/bytefold/node';
+import { openArchive } from '@ismail-elkorchi/bytefold/node';
 import { ZipError, ZipReader, ZipWriter } from '@ismail-elkorchi/bytefold/node/zip';
+import { TarReader } from '@ismail-elkorchi/bytefold/tar';
 import { openArchive as openArchiveWeb } from '@ismail-elkorchi/bytefold/web';
 
 const encoder = new TextEncoder();

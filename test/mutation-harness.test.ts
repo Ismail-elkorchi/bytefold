@@ -4,8 +4,9 @@ import { createServer } from 'node:http';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { openArchive, ArchiveError, ZipError } from '@ismail-elkorchi/bytefold/node';
+import { openArchive, ArchiveError } from '@ismail-elkorchi/bytefold/node';
 import { CompressionError } from '@ismail-elkorchi/bytefold/compress';
+import { ZipError } from '@ismail-elkorchi/bytefold/zip';
 
 const FIXTURE_ROOT = new URL('../test/fixtures/', import.meta.url);
 

@@ -19,25 +19,29 @@ export async function run() {
   ]);
 
   const reader = await openArchive(inputBytes, { safetyProfile: "strict" });
-  if (!reader.normalizeToWritable) {
-    throw new Error("normalizeToWritable is unavailable for this format.");
+  try {
+    if (!reader.normalizeToWritable) {
+      throw new Error("normalizeToWritable is unavailable for this format.");
+    }
+
+    const collector = writableCollector();
+    const report = await reader.normalizeToWritable(collector.writable, {
+      isDeterministic: true,
+    });
+    const normalizedBytes = collector.toBytes();
+
+    const payload = {
+      isSuccessful: true,
+      normalizationIsSuccessful: report.isSuccessful,
+      outputBytes: normalizedBytes.byteLength,
+      warningCount: report.summary.warningCount,
+      errorCount: report.summary.errorCount,
+    };
+    console.log(JSON.stringify(payload, null, 2));
+    return payload;
+  } finally {
+    await reader.close();
   }
-
-  const collector = writableCollector();
-  const report = await reader.normalizeToWritable(collector.writable, {
-    isDeterministic: true,
-  });
-  const normalizedBytes = collector.toBytes();
-
-  const payload = {
-    isSuccessful: true,
-    normalizationIsSuccessful: report.isSuccessful,
-    outputBytes: normalizedBytes.byteLength,
-    warningCount: report.summary.warningCount,
-    errorCount: report.summary.errorCount,
-  };
-  console.log(JSON.stringify(payload, null, 2));
-  return payload;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

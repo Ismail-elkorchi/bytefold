@@ -9,7 +9,8 @@
  * Safety notes:
  * - Uses an in-memory invalid payload; no filesystem or network access.
  */
-import { ArchiveError, ZipError, openArchive } from "../dist/index.js";
+import { ArchiveError, openArchive } from "../dist/index.js";
+import { ZipError } from "../dist/zip/index.js";
 
 export async function run() {
   try {

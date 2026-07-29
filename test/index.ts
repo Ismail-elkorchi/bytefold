@@ -46,7 +46,7 @@ import './third-party-provenance.test.js';
 import './unicode-safety-check.test.js';
 import './repo-invariants.test.js';
 import './export-surface.test.js';
-import './support-matrix-behavior.test.js';
+import './archive-capability-behavior.test.js';
 import './error-contracts.test.js';
 import './error-json-ambiguity.test.js';
 import './option-precedence.test.js';

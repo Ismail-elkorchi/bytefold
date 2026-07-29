@@ -2,11 +2,11 @@ import {
   openArchive as openArchiveBase,
   tarToFile,
   zipToFile,
-  TarWriter,
   createArchiveWriter,
-  ArchiveError,
-  ZipError
+  ArchiveError
 } from '../dist/deno/index.js';
+import { TarWriter } from '../dist/tar/index.js';
+import { ZipError } from '../dist/zip/index.js';
 import {
   CompressionError,
   createCompressor,
@@ -896,6 +896,28 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
     const text = new TextDecoder().decode(roundtrip);
     if (text !== 'bytefold-compress-deno') throw new Error(`compression roundtrip failed for ${algorithm}`);
   }
+  if (caps.algorithms.zstd.canCompress && caps.algorithms.zstd.canDecompress) {
+    const first = await collect(
+      readableFromBytes(encoder.encode('first')).pipeThrough(createCompressor({ algorithm: 'zstd' }))
+    );
+    const second = await collect(
+      readableFromBytes(encoder.encode('second')).pipeThrough(createCompressor({ algorithm: 'zstd' }))
+    );
+    const skippable = new Uint8Array([
+      0x50, 0x2a, 0x4d, 0x18,
+      0x01, 0x00, 0x00, 0x00,
+      0xaa
+    ]);
+    const framed = concatChunks([skippable, first, skippable, second]);
+    const output = await collect(
+      chunkReadable(framed, splitByPattern(framed.length, [1])).pipeThrough(
+        createDecompressor({ algorithm: 'zstd' })
+      )
+    );
+    if (new TextDecoder().decode(output) !== 'firstsecond') {
+      throw new Error('zstd concatenated/skippable frame decoding failed');
+    }
+  }
 
   const abortAlgorithm = algorithms.find(
     (algorithm) => caps.algorithms[algorithm].canCompress && caps.algorithms[algorithm].canDecompress
@@ -974,26 +996,24 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
   const expectedHello = new TextDecoder().decode(
     await Deno.readFile(new URL('../test/fixtures/expected/hello.txt', import.meta.url))
   );
-  const gzChunks: Uint8Array[] = [];
-  const gzWritable = new WritableStream<Uint8Array>({
-    write(chunk) {
-      gzChunks.push(chunk);
-    }
-  });
-  const gzWriter = createArchiveWriter('gz', gzWritable);
-  await gzWriter.add('hello.txt', encoder.encode(expectedHello));
-  await gzWriter.close();
-  const gzOutput = concatChunks(gzChunks);
+  const gzOutput = await collect(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(expectedHello));
+        controller.close();
+      }
+    }).pipeThrough(createCompressor({ algorithm: 'gzip' }))
+  );
   const gzWriterReader = await openArchive(gzOutput, { filename: 'hello.txt.gz' });
-  if (gzWriterReader.format !== 'gz') throw new Error('gz writer output not detected');
+  if (gzWriterReader.format !== 'gz') throw new Error('gzip output not detected');
   let sawGzWriter = false;
   for await (const entry of gzWriterReader.entries()) {
     const data = await collect(await entry.open());
     const text = new TextDecoder().decode(data);
-    if (text !== expectedHello) throw new Error('gz writer content mismatch');
+    if (text !== expectedHello) throw new Error('gzip content mismatch');
     sawGzWriter = true;
   }
-  if (!sawGzWriter) throw new Error('gz writer missing entry');
+  if (!sawGzWriter) throw new Error('gzip output missing entry');
   const gzBytes = await Deno.readFile(new URL('../test/fixtures/hello.txt.gz', import.meta.url));
   const gzArchive = await openArchive(gzBytes, { filename: 'hello.txt.gz' });
   if (gzArchive.format !== 'gz') throw new Error('gz format not detected');
@@ -1045,7 +1065,7 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
     } catch (err) {
       limitedError = err;
     }
-    if (!(limitedError instanceof CompressionError) || limitedError.code !== 'COMPRESSION_XZ_BUFFER_LIMIT') {
+    if (!(limitedError instanceof CompressionError) || limitedError.code !== 'COMPRESSION_RESOURCE_LIMIT') {
       throw new Error('expected xz buffered-limit failure under strict limit precedence');
     }
     const overrideDecoded = await collect(
@@ -1367,18 +1387,42 @@ Deno.test('deno smoke: zip, tar, tgz', async () => {
 
   const tarZstBytes = await Deno.readFile(new URL('../test/fixtures/fixture.tar.zst', import.meta.url));
   const tarBrBytes = await Deno.readFile(new URL('../test/fixtures/fixture.tar.br', import.meta.url));
-  await assertUnsupportedFormat('tar.zst', tarZstBytes, 'COMPRESSION_UNSUPPORTED_ALGORITHM');
-  await assertUnsupportedFormat('tar.br', tarBrBytes, 'COMPRESSION_UNSUPPORTED_ALGORITHM');
+  if (caps.algorithms.zstd.canDecompress) {
+    const archive = await openArchive(tarZstBytes);
+    if (archive.format !== 'tar.zst') throw new Error('tar.zst fixture not detected');
+  } else {
+    await assertCompressionUnavailable('tar.zst', tarZstBytes);
+  }
+  if (caps.algorithms.brotli.canDecompress) {
+    const archive = await openArchive(tarBrBytes, { format: 'tar.br' });
+    if (archive.format !== 'tar.br') throw new Error('tar.br fixture not detected');
+  } else {
+    await assertCompressionUnavailable('tar.br', tarBrBytes);
+  }
 
   const brBytes = await Deno.readFile(new URL('../test/fixtures/hello.txt.br', import.meta.url));
   const zstBytes = await Deno.readFile(new URL('../test/fixtures/hello.txt.zst', import.meta.url));
-  await assertUnsupportedFormat('br', brBytes, 'COMPRESSION_UNSUPPORTED_ALGORITHM');
-  await assertUnsupportedFormat('zst', zstBytes, 'COMPRESSION_UNSUPPORTED_ALGORITHM');
+  if (caps.algorithms.brotli.canDecompress) {
+    const archive = await openArchive(brBytes, { format: 'br' });
+    if (archive.format !== 'br') throw new Error('br fixture not detected');
+    await assertSingleFileAuditNormalize(archive);
+  } else {
+    await assertCompressionUnavailable('br', brBytes);
+  }
+  if (caps.algorithms.zstd.canDecompress) {
+    const archive = await openArchive(zstBytes);
+    if (archive.format !== 'zst') throw new Error('zst fixture not detected');
+    await assertSingleFileAuditNormalize(archive);
+  } else {
+    await assertCompressionUnavailable('zst', zstBytes);
+  }
 
-  await assertWriterUnsupportedFormat('tar.br');
-  await assertWriterUnsupportedFormat('br');
-  await assertWriterUnsupportedFormat('tar.zst');
-  await assertWriterUnsupportedFormat('zst');
+  if (!caps.algorithms.brotli.canCompress) {
+    await assertCompressionWriterUnavailable('tar.br');
+  }
+  if (!caps.algorithms.zstd.canCompress) {
+    await assertCompressionWriterUnavailable('tar.zst');
+  }
 
   await assertAuditNormalizeRoundtrip(zipArchive);
   await assertAuditNormalizeRoundtrip(tarArchive);
@@ -2469,6 +2513,7 @@ function sortIssues(issues: IssueSummary[]): IssueSummary[] {
 }
 
 async function normalizeToBytes(reader: {
+  format: string;
   normalizeToWritable?: (
     writable: WritableStream<Uint8Array>,
     options?: { isDeterministic?: boolean }
@@ -2488,6 +2533,7 @@ async function normalizeToBytes(reader: {
 
 async function assertAuditNormalizeRoundtrip(
   reader: {
+    format: string;
     audit: (options?: AuditOptions) => Promise<ArchiveAuditReport>;
     normalizeToWritable?: (
       writable: WritableStream<Uint8Array>,
@@ -2519,28 +2565,14 @@ async function assertSingleFileAuditNormalize(
   assertJsonSafe(audit, 'single-file audit report');
   if (!audit.isSafe) throw new Error('single-file audit report is unsafe');
 
-  const normalizeToWritable = reader.normalizeToWritable?.bind(reader);
-  if (!normalizeToWritable) throw new Error('normalizeToWritable missing');
-  let error: unknown;
-  try {
-    await normalizeToWritable(new WritableStream<Uint8Array>({ write() {} }));
-  } catch (err) {
-    error = err;
-  }
-  if (!(error instanceof ArchiveError) || error.code !== 'ARCHIVE_UNSUPPORTED_FEATURE') {
-    throw new Error('expected ARCHIVE_UNSUPPORTED_FEATURE for single-file normalize');
-  }
-  const json = error.toJSON();
-  assertJsonSafe(json, 'single-file normalize error');
-  if (!json.message || !json.context || typeof json.context !== 'object') {
-    throw new Error('expected message/context for single-file normalize');
+  if (reader.normalizeToWritable !== undefined) {
+    throw new Error('single-file readers must not advertise normalization');
   }
 }
 
-async function assertUnsupportedFormat(
+async function assertCompressionUnavailable(
   format: 'tar.zst' | 'tar.br' | 'br' | 'zst',
-  data: Uint8Array,
-  expectedCode: 'COMPRESSION_UNSUPPORTED_ALGORITHM'
+  data: Uint8Array
 ): Promise<void> {
   let error: unknown;
   try {
@@ -2548,37 +2580,25 @@ async function assertUnsupportedFormat(
   } catch (err) {
     error = err;
   }
-  if (!(error instanceof CompressionError)) {
-    throw new Error(`expected CompressionError for ${format}`);
+  if (!(error instanceof CompressionError) || error.code !== 'COMPRESSION_UNSUPPORTED_ALGORITHM') {
+    throw new Error(`expected COMPRESSION_UNSUPPORTED_ALGORITHM for ${format}`);
   }
-  if (error.code !== expectedCode) {
-    throw new Error(`expected ${expectedCode} for ${format}`);
-  }
-  const json = error.toJSON();
-  assertJsonSafe(json, `${format} error`);
-  if (!json.message || !json.context || typeof json.context !== 'object') {
-    throw new Error(`expected message/context for ${format}`);
-  }
+  assertJsonSafe(error.toJSON(), `${format} error`);
 }
 
-async function assertWriterUnsupportedFormat(format: 'tar.br' | 'br' | 'tar.zst' | 'zst'): Promise<void> {
+async function assertCompressionWriterUnavailable(
+  format: 'tar.br' | 'tar.zst'
+): Promise<void> {
   let error: unknown;
   try {
     createArchiveWriter(format, new WritableStream<Uint8Array>({ write() {} }));
   } catch (err) {
     error = err;
   }
-  if (!(error instanceof CompressionError)) {
-    throw new Error(`expected CompressionError for ${format} writer`);
-  }
-  if (error.code !== 'COMPRESSION_UNSUPPORTED_ALGORITHM') {
+  if (!(error instanceof CompressionError) || error.code !== 'COMPRESSION_UNSUPPORTED_ALGORITHM') {
     throw new Error(`expected COMPRESSION_UNSUPPORTED_ALGORITHM for ${format} writer`);
   }
-  const json = error.toJSON();
-  assertJsonSafe(json, `${format} writer error`);
-  if (!json.message || !json.context || typeof json.context !== 'object') {
-    throw new Error(`expected message/context for ${format} writer`);
-  }
+  assertJsonSafe(error.toJSON(), `${format} writer error`);
 }
 
 function assertBytesEqual(actual: Uint8Array, expected: Uint8Array, label: string): void {

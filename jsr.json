@@ -3,8 +3,7 @@
   "version": "0.8.1",
   "license": "MIT",
   "exports": {
-    ".": "./mod.ts",
-    "./support": "./support/mod.ts"
+    ".": "./mod.ts"
   },
   "publish": {
     "include": [
@@ -17,7 +16,6 @@
       "CONTRIBUTING.md",
       "SUPPORT.md",
       "mod.ts",
-      "support/mod.ts",
       "src/**",
       "jsr.json",
       "package.json"

@@ -2,18 +2,11 @@
   "@ismail-elkorchi/bytefold": {
     "ArchiveError": "function",
     "CompressionError": "function",
-    "TarReader": "function",
-    "TarWriter": "function",
-    "ZipError": "function",
-    "ZipReader": "function",
-    "ZipWriter": "function",
     "createArchiveWriter": "function",
     "createCompressor": "function",
     "createDecompressor": "function",
     "getCompressionCapabilities": "function",
-    "listCompressionCodecs": "function",
-    "openArchive": "function",
-    "registerCompressionCodec": "function"
+    "openArchive": "function"
   },
   "@ismail-elkorchi/bytefold/archive": {
     "createArchiveWriter": "function",
@@ -38,16 +31,9 @@
   },
   "@ismail-elkorchi/bytefold/node": {
     "ArchiveError": "function",
-    "TarReader": "function",
-    "TarWriter": "function",
-    "ZipError": "function",
-    "ZipReader": "function",
-    "ZipWriter": "function",
     "createArchiveWriter": "function",
     "extractAll": "function",
-    "listCompressionCodecs": "function",
     "openArchive": "function",
-    "registerCompressionCodec": "function",
     "toNodeReadable": "function",
     "toNodeWritable": "function",
     "toWebReadable": "function",
@@ -62,15 +48,8 @@
   },
   "@ismail-elkorchi/bytefold/deno": {
     "ArchiveError": "function",
-    "TarReader": "function",
-    "TarWriter": "function",
-    "ZipError": "function",
-    "ZipReader": "function",
-    "ZipWriter": "function",
     "createArchiveWriter": "function",
-    "listCompressionCodecs": "function",
     "openArchive": "function",
-    "registerCompressionCodec": "function",
     "tarFromFile": "function",
     "tarToFile": "function",
     "zipFromFile": "function",
@@ -78,15 +57,8 @@
   },
   "@ismail-elkorchi/bytefold/bun": {
     "ArchiveError": "function",
-    "TarReader": "function",
-    "TarWriter": "function",
-    "ZipError": "function",
-    "ZipReader": "function",
-    "ZipWriter": "function",
     "createArchiveWriter": "function",
-    "listCompressionCodecs": "function",
     "openArchive": "function",
-    "registerCompressionCodec": "function",
     "tarFromFile": "function",
     "tarToFile": "function",
     "zipFromFile": "function",
@@ -94,18 +66,7 @@
   },
   "@ismail-elkorchi/bytefold/web": {
     "ArchiveError": "function",
-    "TarReader": "function",
-    "TarWriter": "function",
-    "ZipError": "function",
-    "ZipReader": "function",
-    "ZipWriter": "function",
     "createArchiveWriter": "function",
-    "listCompressionCodecs": "function",
-    "openArchive": "function",
-    "registerCompressionCodec": "function"
-  },
-  "@ismail-elkorchi/bytefold/support": {
-    "runtimeSupport": "function",
-    "supportMatrix": "object"
+    "openArchive": "function"
   }
 }

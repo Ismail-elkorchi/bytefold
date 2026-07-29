@@ -38,7 +38,12 @@ for (const algorithm of algorithms) {
       onProgress: (ev) => decompressEvents.push(ev)
     });
 
-    const output = await collect(streamFromBytes(input).pipeThrough(compressor).pipeThrough(decompressor));
+    const compressed = await collect(
+      streamFromChunkSize(input, 31).pipeThrough(compressor)
+    );
+    const output = await collect(
+      streamFromChunkSize(compressed, 1).pipeThrough(decompressor)
+    );
     assert.deepEqual(output, input);
     assertMonotonic(compressEvents, algorithm, 'compress');
     assertMonotonic(decompressEvents, algorithm, 'decompress');
@@ -70,11 +75,7 @@ test('compress aborts with signal', async (t) => {
 
   await assert.rejects(async () => {
     await collect(
-      new ReadableStream<Uint8Array>({
-        pull(ctrl) {
-          ctrl.enqueue(new Uint8Array(64 * 1024));
-        }
-      }).pipeThrough(compressor)
+      streamFromChunkSize(new Uint8Array(256 * 1024), 64 * 1024).pipeThrough(compressor)
     );
   }, (err: unknown) => {
     if (!err || typeof err !== 'object') return false;
@@ -106,6 +107,153 @@ test('unsupported algorithms throw typed errors (decompress)', (t) => {
   );
 });
 
+test('invalid compression options fail synchronously with a typed error', () => {
+  assert.throws(
+    () => createCompressor({ algorithm: 'gzip', level: 10 }),
+    (err: unknown) =>
+      err instanceof CompressionError &&
+      err.code === 'COMPRESSION_INVALID_OPTIONS' &&
+      err.context?.['option'] === 'level'
+  );
+  assert.throws(
+    () => createCompressor({ algorithm: 'gzip', quality: 4 }),
+    (err: unknown) =>
+      err instanceof CompressionError &&
+      err.code === 'COMPRESSION_INVALID_OPTIONS' &&
+      err.context?.['option'] === 'quality'
+  );
+  assert.throws(
+    () => createCompressor({ algorithm: 'zstd', level: 23 }),
+    (err: unknown) =>
+      err instanceof CompressionError &&
+      err.code === 'COMPRESSION_INVALID_OPTIONS' &&
+      err.context?.['option'] === 'level'
+  );
+  assert.throws(
+    () => createDecompressor({ algorithm: 'gzip', maxOutputBytes: -1 }),
+    (err: unknown) =>
+      err instanceof CompressionError &&
+      err.code === 'COMPRESSION_INVALID_OPTIONS' &&
+      err.context?.['option'] === 'maxOutputBytes'
+  );
+  assert.throws(
+    () => createDecompressor({ algorithm: 'gzip', maxCompressionRatio: Number.POSITIVE_INFINITY }),
+    (err: unknown) =>
+      err instanceof CompressionError &&
+      err.code === 'COMPRESSION_INVALID_OPTIONS' &&
+      err.context?.['option'] === 'maxCompressionRatio'
+  );
+  assert.throws(
+    () =>
+      createDecompressor({
+        algorithm: 'xz',
+        limits: { maxXzIndexRecords: -1 }
+      }),
+    (err: unknown) =>
+      err instanceof CompressionError &&
+      err.code === 'COMPRESSION_INVALID_OPTIONS' &&
+      err.context?.['option'] === 'limits.maxXzIndexRecords'
+  );
+});
+
+test('backend decompression failures use the compression error contract', async () => {
+  const backendAlgorithms: CompressionAlgorithm[] = [
+    'gzip',
+    'deflate',
+    'deflate-raw',
+    'brotli',
+    'zstd'
+  ];
+  for (const algorithm of backendAlgorithms) {
+    if (!caps.algorithms[algorithm].canDecompress) continue;
+    await assert.rejects(
+      () =>
+        collect(
+          streamFromBytes(new Uint8Array([0x00, 0x01, 0x02])).pipeThrough(
+            createDecompressor({ algorithm })
+          )
+        ),
+      (err: unknown) =>
+        err instanceof CompressionError &&
+        err.code === 'COMPRESSION_BAD_DATA' &&
+        err.algorithm === algorithm
+    );
+  }
+});
+
+test('zstd decompression concatenates standard frames and skips skippable frames', async (t) => {
+  if (!caps.algorithms.zstd.canCompress || !caps.algorithms.zstd.canDecompress) {
+    t.skip('zstd is unavailable');
+    return;
+  }
+  const first = await collect(
+    streamFromBytes(encoder.encode('first')).pipeThrough(createCompressor({ algorithm: 'zstd' }))
+  );
+  const second = await collect(
+    streamFromBytes(encoder.encode('second')).pipeThrough(createCompressor({ algorithm: 'zstd' }))
+  );
+  const skippable = new Uint8Array([
+    0x50, 0x2a, 0x4d, 0x18,
+    0x03, 0x00, 0x00, 0x00,
+    0xaa, 0xbb, 0xcc
+  ]);
+  const framed = concatBytes([skippable, first, skippable, second, skippable]);
+  const output = await collect(
+    streamFromChunkSize(framed, 1).pipeThrough(createDecompressor({ algorithm: 'zstd' }))
+  );
+  assert.equal(new TextDecoder().decode(output), 'firstsecond');
+});
+
+test('zstd rejects truncated and reserved framing before backend truncation can be hidden', async (t) => {
+  if (!caps.algorithms.zstd.canDecompress) {
+    t.skip('zstd is unavailable');
+    return;
+  }
+  const malformed = [
+    new Uint8Array([0x50, 0x2a, 0x4d, 0x18, 0x01, 0x00, 0x00, 0x00]),
+    new Uint8Array([0x28, 0xb5, 0x2f, 0xfd, 0x08]),
+    new Uint8Array([
+      0x28, 0xb5, 0x2f, 0xfd,
+      0x20, 0x01,
+      0x0d, 0x00, 0x00,
+      0xff
+    ])
+  ];
+  for (const bytes of malformed) {
+    await assert.rejects(
+      () =>
+        collect(
+          streamFromChunkSize(bytes, 1).pipeThrough(
+            createDecompressor({ algorithm: 'zstd' })
+          )
+        ),
+      (err: unknown) =>
+        err instanceof CompressionError &&
+        err.code === 'COMPRESSION_BAD_DATA' &&
+        err.algorithm === 'zstd'
+    );
+  }
+});
+
+test('scientific-notation compression ratios are enforced exactly', async () => {
+  const compressed = await collect(
+    streamFromBytes(encoder.encode('ratio')).pipeThrough(createCompressor({ algorithm: 'gzip' }))
+  );
+  await assert.rejects(
+    () =>
+      collect(
+        streamFromBytes(compressed).pipeThrough(
+          createDecompressor({
+            algorithm: 'gzip',
+            maxCompressionRatio: Number.MIN_VALUE
+          })
+        )
+      ),
+    (err: unknown) =>
+      err instanceof CompressionError && err.code === 'COMPRESSION_RESOURCE_LIMIT'
+  );
+});
+
 function streamFromBytes(data: Uint8Array): ReadableStream<Uint8Array> {
   return new ReadableStream({
     start(controller) {
@@ -113,6 +261,28 @@ function streamFromBytes(data: Uint8Array): ReadableStream<Uint8Array> {
       controller.close();
     }
   });
+}
+
+function streamFromChunkSize(data: Uint8Array, chunkSize: number): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      for (let offset = 0; offset < data.length; offset += chunkSize) {
+        controller.enqueue(data.slice(offset, offset + chunkSize));
+      }
+      controller.close();
+    }
+  });
+}
+
+function concatBytes(chunks: Uint8Array[]): Uint8Array {
+  const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
 }
 
 async function collect(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {

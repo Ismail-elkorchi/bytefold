@@ -155,7 +155,7 @@ async function buildTarWithSymlink(): Promise<Uint8Array> {
     }
   });
   const writer = createArchiveWriter('tar', writable);
-  await writer.add('link', undefined, { type: 'symlink', linkName: 'target' });
+  await writer.add('link', new Uint8Array(0), { type: 'symlink', linkName: 'target' });
   await writer.close();
   return concatChunks(chunks);
 }
