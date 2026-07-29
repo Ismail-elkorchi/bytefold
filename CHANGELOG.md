@@ -5,14 +5,10 @@
 ### Changed
 
 - require explicit `url.allowHttp` opt-in for insecure `http:` archive URLs in Node, Bun, and Deno adapters; web remains HTTPS-only.
-- carry-forward release-truth theme continuity:
-  - web adapter URL hardening (non-HTTPS rejection and maxInputBytes abort constraints)
-  - security simulation corpus (`security-audit-simulation`)
-  - browser smoke matrix coverage (Chromium, Firefox, WebKit)
-  - Zip64 boundary and Zip64 writer structural proof suites
-  - fixture integrity manifest enforcement (`fixtures:hashes:check`, `security-fixture-hashes`)
-  - deterministic property-based parser boundary coverage (`fuzz-property-boundaries`)
-  - unicode trojan source guard (`unicode:check`, bidi override scanner)
+- remove repository manifests, generated context indexes, historical changelog guards, documentation score gates, exact declaration/fixture hashes, dead entrypoint wrappers, and duplicate policy/reference files.
+- simplify `npm run check` to avoid repeated builds while retaining Node, Deno, Bun, JSR, web-bundle, and packed-package verification.
+- consolidate CI, browser, security, and release workflows around maintained user-facing checks.
+- simplify contributor instructions and issue templates so they ask for user evidence rather than repository-internal paperwork.
 
 ## 0.8.1
 
@@ -22,14 +18,6 @@
 - Add runnable offline examples and include `examples:run` in check workflows.
 - Add example doc blocks (Goal/Prereqs/Run/Expected output/Safety notes) for every `examples/*.mjs` file.
 - Expand API-adjacent docs and key JSDoc examples without changing runtime behavior.
-- carry-forward release-truth theme continuity:
-  - web adapter URL hardening (non-HTTPS rejection and maxInputBytes abort constraints)
-  - security simulation corpus (`security-audit-simulation`)
-  - browser smoke matrix coverage (Chromium, Firefox, WebKit)
-  - Zip64 boundary and Zip64 writer structural proof suites
-  - fixture integrity manifest enforcement (`fixtures:hashes:check`, `security-fixture-hashes`)
-  - deterministic property-based parser boundary coverage (`fuzz-property-boundaries`)
-  - unicode trojan source guard (`unicode:check`, bidi override scanner)
 
 ## 0.8.0
 
@@ -44,28 +32,12 @@
 - harden `FileSink` open flags in `src/node/zip/Sink.ts` with no-follow and restrictive mode.
 - harden temporary file handling in encryption tests by using secure temporary directories.
 - remove dynamic URL taint flow in `scripts/jsr-score-gate.mjs` by using fixed scope/package endpoint construction.
-- carry-forward release-truth theme continuity:
-  - web adapter URL hardening (non-HTTPS rejection and maxInputBytes abort constraints)
-  - security simulation corpus (`security-audit-simulation`)
-  - browser smoke matrix coverage (Chromium, Firefox, WebKit)
-  - Zip64 boundary and Zip64 writer structural proof suites
-  - fixture integrity manifest enforcement (`fixtures:hashes:check`, `security-fixture-hashes`)
-  - deterministic property-based parser boundary coverage (`fuzz-property-boundaries`)
-  - unicode trojan source guard (`unicode:check`, bidi override scanner)
 
 ## 0.7.3
 
 ### Fixed
 
 - increase TSDoc coverage on public runtime and format entrypoint exports to improve JSR documented-symbol scoring.
-- carry-forward release-truth theme continuity:
-  - web adapter URL hardening (non-HTTPS rejection and maxInputBytes abort constraints)
-  - security simulation corpus (`security-audit-simulation`)
-  - browser smoke matrix coverage (Chromium, Firefox, WebKit)
-  - Zip64 boundary and Zip64 writer structural proof suites
-  - fixture integrity manifest enforcement (`fixtures:hashes:check`, `security-fixture-hashes`)
-  - deterministic property-based parser boundary coverage (`fuzz-property-boundaries`)
-  - unicode trojan source guard (`unicode:check`, bidi override scanner)
 
 ## 0.7.2
 
@@ -73,28 +45,12 @@
 
 - restore package metadata fields (`repository`, `bugs`, `homepage`) required for npm trusted-publisher provenance validation.
 - align package version metadata for npm + JSR release parity.
-- carry-forward release-truth theme continuity:
-  - web adapter URL hardening (non-HTTPS rejection and maxInputBytes abort constraints)
-  - security simulation corpus (`security-audit-simulation`)
-  - browser smoke matrix coverage (Chromium, Firefox, WebKit)
-  - Zip64 boundary and Zip64 writer structural proof suites
-  - fixture integrity manifest enforcement (`fixtures:hashes:check`, `security-fixture-hashes`)
-  - deterministic property-based parser boundary coverage (`fuzz-property-boundaries`)
-  - unicode trojan source guard (`unicode:check`, bidi override scanner)
 
 ## 0.7.1
 
 ### Fixed
 
 - release workflow compatibility with `actions/setup-node@v6` by removing unsupported `always-auth` input.
-- carry-forward release-truth theme continuity:
-  - web adapter URL hardening (non-HTTPS rejection and maxInputBytes abort constraints)
-  - security simulation corpus (`security-audit-simulation`)
-  - browser smoke matrix coverage (Chromium, Firefox, WebKit)
-  - Zip64 boundary and Zip64 writer structural proof suites
-  - fixture integrity manifest enforcement (`fixtures:hashes:check`, `security-fixture-hashes`)
-  - deterministic property-based parser boundary coverage (`fuzz-property-boundaries`)
-  - unicode trojan source guard (`unicode:check`, bidi override scanner)
 
 ## 0.7.0
 
@@ -113,14 +69,6 @@
 - CI now runs explicit Linux floor and Linux pinned-current required lanes sourced from runtime policy.
 - Release workflow now reads runtime policy versions and publishes npm via trusted-publisher flow (OIDC, no npm token requirement).
 - README now includes npm + JSR install paths and the support entrypoint reference.
-- Carry-forward release-truth coverage remains explicit for:
-  - web adapter URL hardening (non-HTTPS rejection and maxInputBytes abort constraints)
-  - security simulation corpus (`security-audit-simulation`)
-  - browser smoke matrix coverage (Chromium, Firefox, WebKit)
-  - Zip64 boundary and Zip64 writer structural proof suites
-  - fixture integrity manifest enforcement (`fixtures:hashes:check`, `security-fixture-hashes`)
-  - deterministic property-based parser boundary coverage (`fuzz-property-boundaries`)
-  - unicode trojan source guard (`unicode:check`, bidi override scanner)
 
 ## 0.6.0
 

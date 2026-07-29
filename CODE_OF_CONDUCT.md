@@ -1,12 +1,3 @@
----
-role: policy
-audience: contributors, maintainers, users
-source_of_truth: CODE_OF_CONDUCT.md
-update_triggers:
-  - conduct process changes
-  - moderation contact changes
----
-
 # Code of Conduct
 
 This project follows a respectful, harassment-free collaboration model for all participants.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -80,11 +80,4 @@ test('unicode safety scanner fails on Trojan Source bidi controls even when a fi
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }
-});
-
-test('check pipeline includes unicode safety gate', async () => {
-  const pkgText = await readFile(new URL('../package.json', import.meta.url), 'utf8');
-  const pkg = JSON.parse(pkgText) as { scripts?: Record<string, string> };
-  const checkScript = pkg.scripts?.check ?? '';
-  assert.match(checkScript, /\bnpm run unicode:check\b/);
 });

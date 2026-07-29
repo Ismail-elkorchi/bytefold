@@ -1,5 +1,5 @@
 name: Feature request
-description: Propose an improvement for Bytefold.
+description: Suggest an improvement to bytefold.
 title: "[Feature]: "
 labels:
   - enhancement
@@ -7,26 +7,18 @@ body:
   - type: textarea
     id: problem
     attributes:
-      label: Problem statement
-      description: What user problem are you trying to solve?
+      label: Problem
+      description: What are you trying to accomplish?
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed change
-      description: Describe the API/behavior change.
-    validations:
-      required: true
-  - type: textarea
-    id: contract
-    attributes:
-      label: Contract impact
-      description: Expected changes to SPEC invariants, schemas, and tests.
+      label: Proposed behavior
+      description: What would make the workflow better?
     validations:
       required: true
   - type: textarea
     id: alternatives
     attributes:
       label: Alternatives considered
-

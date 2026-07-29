@@ -28,7 +28,7 @@ export interface SupportCell {
 }
 
 /**
- * JSON support-matrix block from SPEC.md.
+ * Supported archive formats, operations, and runtimes.
  */
 export type SupportMatrix = {
   formats: readonly ArchiveFormat[];
@@ -37,7 +37,7 @@ export type SupportMatrix = {
 };
 
 /**
- * JSON support-matrix block from SPEC.md.
+ * Supported archive formats, operations, and runtimes.
  */
 export const supportMatrix: SupportMatrix = {
   formats: [

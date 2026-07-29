@@ -60,7 +60,7 @@ const BINARY_EXTENSIONS = new Set([
   '.zst'
 ]);
 
-const SKIP_DIRECTORIES = new Set(['.bytefold_meta', '.git', 'node_modules']);
+const SKIP_DIRECTORIES = new Set(['.git', 'node_modules']);
 
 const options = parseArgs(process.argv.slice(2));
 const files = options.roots.length > 0 ? await listFilesUnderRoots(options.roots) : listGitTrackedFiles();
@@ -138,8 +138,7 @@ function listGitTrackedFiles() {
   return (result.stdout || '')
     .split('\0')
     .filter(Boolean)
-    .map((relative) => path.resolve(ROOT, relative))
-    .filter((filePath) => !filePath.includes(`${path.sep}.bytefold_meta${path.sep}`));
+    .map((relative) => path.resolve(ROOT, relative));
 }
 
 async function listFilesUnderRoots(roots) {

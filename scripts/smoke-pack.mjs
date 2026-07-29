@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { inspectPack, validatePack } from './verify-pack.mjs';
 
 function run(cmd, args, options = {}) {
   const result = spawnSync(cmd, args, { encoding: 'utf8', ...options });
@@ -13,16 +14,12 @@ function run(cmd, args, options = {}) {
   return result.stdout?.trim() ?? '';
 }
 
-function packArtifact() {
-  const output = run('npm', ['pack', '--json', '--silent']);
-  const parsed = JSON.parse(output);
-  if (!Array.isArray(parsed) || !parsed[0]) {
-    throw new Error('Unexpected npm pack JSON output');
-  }
-  return parsed[0].filename;
+const pack = inspectPack();
+validatePack(pack);
+const tgz = pack.filename;
+if (!tgz) {
+  throw new Error('npm pack did not return an artifact filename');
 }
-
-const tgz = packArtifact();
 const packPath = path.resolve(tgz);
 const tempDir = mkdtempSync(path.join(tmpdir(), 'bytefold-pack-'));
 

@@ -29,8 +29,7 @@
       "bench/**",
       "node_modules/**",
       "scripts/**",
-      "docs/**",
-      ".bytefold_meta/**"
+      "docs/**"
     ]
   }
 }

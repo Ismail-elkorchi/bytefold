@@ -17,7 +17,7 @@
 - [Error codes](reference/errors.md)
 - [Reader and writer options](reference/options.md)
 - [Runtime compatibility](reference/compat.md)
-- [Archive specification notes](reference/specification.md)
+- [Behavior specification](../SPEC.md)
 
 ## Explanation
-- [Architecture](explanation/architecture.md)
+- [Architecture](../ARCHITECTURE.md)
