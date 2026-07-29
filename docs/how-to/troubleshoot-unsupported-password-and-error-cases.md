@@ -1,54 +1,44 @@
-# How-to: troubleshoot unsupported, password, and error cases
+# Handle typed archive errors
 
-## Goal
-Recognize the common typed failure classes when an archive cannot be opened,
-audited, or normalized successfully.
-
-## Prerequisites
-- Node `>=24`
-- `npm install`
-- `npm run build`
-
-## Copy/paste
-```sh
-node examples/troubleshoot-errors.mjs
-```
-
-Equivalent API pattern:
+Match error classes and stable codes; do not retry malformed input with random
+option changes:
 
 ```ts
 import { ArchiveError, openArchive } from "@ismail-elkorchi/bytefold";
+import { CompressionError } from "@ismail-elkorchi/bytefold/compress";
 import { ZipError } from "@ismail-elkorchi/bytefold/zip";
 
 try {
-  await openArchive(new TextEncoder().encode("not-an-archive"), { safetyProfile: "strict" });
+  const reader = await openArchive(input, { safetyProfile: "strict" });
+  try {
+    await reader.assertSafe();
+  } finally {
+    await reader.close();
+  }
 } catch (error) {
-  if (error instanceof ArchiveError || error instanceof ZipError) {
-    console.log(JSON.stringify({
-      name: error.name,
-      code: error.code,
-      message: error.message,
-    }, null, 2));
+  if (
+    error instanceof ArchiveError ||
+    error instanceof CompressionError ||
+    error instanceof ZipError
+  ) {
+    console.error(error.code, error.message, error.context);
   } else {
     throw error;
   }
 }
 ```
 
-## Expected output or shape
-- JSON output with `name`, `code`, and `message`.
-- Unsupported or malformed inputs surface stable codes such as
-  `ARCHIVE_UNSUPPORTED_FORMAT`, while encrypted ZIP flows can surface
-  `ZIP_PASSWORD_REQUIRED`, `ZIP_BAD_PASSWORD`, or `ZIP_AUTH_FAILED`.
+Common distinctions:
 
-## Common failure modes
-- Unsupported formats are retried with random option changes instead of reading
-  the reported error code.
-- Password-protected archives are treated as generic corruption.
-- Browser upload flows collapse typed archive failures into one generic UI
-  message.
+- `ARCHIVE_UNSUPPORTED_FORMAT`: detection could not identify a supported input.
+- `COMPRESSION_UNSUPPORTED_ALGORITHM`: the current runtime lacks the codec.
+- `ZIP_PASSWORD_REQUIRED`: a password was not supplied.
+- `ZIP_BAD_PASSWORD`: the supplied password was rejected.
+- `ZIP_AUTH_FAILED`: authenticated decryption failed its integrity check.
+- Codes ending in `LIMIT_EXCEEDED`, plus `COMPRESSION_RESOURCE_LIMIT`, indicate
+  configured resource ceilings rather than generic corruption.
 
-## Related reference
-- [Error codes](../reference/errors.md)
-- [Reader and writer options](../reference/options.md)
-- [Runtime compatibility](../reference/compat.md)
+Use [`getCompressionCapabilities()`](../reference/options.md#compression-options)
+when selecting a compression algorithm dynamically.
+
+Runnable version: [`examples/troubleshoot-errors.mjs`](../../examples/troubleshoot-errors.mjs).

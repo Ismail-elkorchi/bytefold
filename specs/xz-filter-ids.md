@@ -1,21 +1,12 @@
----
-role: reference
-audience: maintainers
-source_of_truth: upstream
-update_triggers:
-  - filter id table changes
----
-
 # XZ Filter IDs (Extended BCJ)
 
 This file captures BCJ filter ID assignments that are documented outside the
 XZ file format specification. It is a concise, local reference to avoid
 overloading a single spec source.
 
-Source of truth:
-- XZ Utils `liblzma` API header `src/liblzma/api/lzma/filter.h`
-  (SPDX-License-Identifier: 0BSD).
-- Reference URL: https://github.com/tukaani-project/xz/blob/master/src/liblzma/api/lzma/filter.h
+Reference: XZ Utils
+[`liblzma/api/lzma/filter.h`](https://github.com/tukaani-project/xz/blob/master/src/liblzma/api/lzma/filter.h)
+(SPDX-License-Identifier: 0BSD).
 
 | Filter ID | Name   | Notes |
 | --- | --- | --- |

@@ -1,16 +1,5 @@
-/**
- * Goal: Normalize archive content deterministically for diff-friendly outputs.
- * Prereqs:
- * - Run from repo root after `npm run build`.
- * Run:
- * - `node examples/normalize-for-diffs.mjs`
- * Expected output:
- * - JSON object with `{ isSuccessful: true, normalizationIsSuccessful: true, outputBytes, warningCount, errorCount }`.
- * Safety notes:
- * - Uses in-memory fixtures and writable collectors only.
- */
 import { openArchive } from "../dist/index.js";
-import { makeZipBytes, writableCollector } from "./_helpers.mjs";
+import { isMain, makeZipBytes, writableCollector } from "./_helpers.mjs";
 
 export async function run() {
   const inputBytes = await makeZipBytes([
@@ -31,8 +20,7 @@ export async function run() {
     const normalizedBytes = collector.toBytes();
 
     const payload = {
-      isSuccessful: true,
-      normalizationIsSuccessful: report.isSuccessful,
+      isSuccessful: report.isSuccessful,
       outputBytes: normalizedBytes.byteLength,
       warningCount: report.summary.warningCount,
       errorCount: report.summary.errorCount,
@@ -44,6 +32,6 @@ export async function run() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   await run();
 }

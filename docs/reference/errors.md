@@ -1,41 +1,42 @@
-# Error codes
+# Errors
 
-Errors are stable and documented in `SPEC.md` under the error contract section.
+Bytefold throws three domain error classes:
 
-## Error classes
+| Class | Domain |
+| --- | --- |
+| `ArchiveError` | Detection, unified archive operations, and archive-wide safety |
+| `CompressionError` | Codec availability, invalid options, corrupt streams, and resource limits |
+| `ZipError` | ZIP parsing, encryption, entry access, and ZIP-specific limits |
 
-- `ArchiveError`: format detection, archive-level open/write failures, or
-  archive-wide safety failures such as `ARCHIVE_UNSUPPORTED_FORMAT` and
-  `ARCHIVE_AUDIT_FAILED`.
-- `ZipError`: ZIP-specific parsing, password, and stream-open failures such as
-  `ZIP_PASSWORD_REQUIRED`, `ZIP_BAD_PASSWORD`, `ZIP_AUTH_FAILED`, and
-  `ZIP_LIMIT_EXCEEDED`.
+Each error has a stable `code`, a human-readable `message`, and JSON-safe
+`context`. Use the code for control flow:
 
-Each error includes:
+```ts
+try {
+  await reader.assertSafe();
+} catch (error) {
+  if (error instanceof ArchiveError && error.code === "ARCHIVE_AUDIT_FAILED") {
+    rejectUpload(error.context);
+  } else {
+    throw error;
+  }
+}
+```
 
-- `code` for automation
-- `message` for humans
-- `context` for structured debugging
+`audit()` and `normalizeToWritable()` report issues instead of throwing for every
+problem they discover. Opening, parsing, entry streaming, and writing can still
+throw immediately when continuing would be invalid or unsafe.
 
-## Reports vs throws
+Frequently handled codes include:
 
-- `audit()` and `normalizeToWritable()` return structured issue lists in reports.
-- `assertSafe()` throws when the selected safety profile treats those issues as
-  blocking.
-- `openArchive()`, `reader.open()`, and writer operations can throw immediately
-  when the format is unsupported, the password is missing/wrong, or a bounded
-  pipeline fails.
+- `ARCHIVE_UNSUPPORTED_FORMAT`
+- `ARCHIVE_AUDIT_FAILED`
+- `COMPRESSION_UNSUPPORTED_ALGORITHM`
+- `COMPRESSION_RESOURCE_LIMIT`
+- `ZIP_PASSWORD_REQUIRED`
+- `ZIP_BAD_PASSWORD`
+- `ZIP_AUTH_FAILED`
+- `ZIP_LIMIT_EXCEEDED`
 
-## Common first-use codes
-
-- `ARCHIVE_UNSUPPORTED_FORMAT`: byte/input detection could not identify a
-  supported format.
-- `ARCHIVE_AUDIT_FAILED`: `assertSafe()` rejected the archive under the chosen
-  safety profile.
-- `ARCHIVE_LIMIT_EXCEEDED` / `ZIP_LIMIT_EXCEEDED`: explicit resource ceilings
-  were hit.
-- `ZIP_PASSWORD_REQUIRED`: encrypted entry or archive requires a password.
-- `ZIP_BAD_PASSWORD`: provided password was incorrect.
-- `ZIP_AUTH_FAILED`: authenticated ZIP decryption failed integrity checks.
-
-For the full error-code and serialization contracts, see `SPEC.md` and the exported TypeScript error types.
+The exported TypeScript code unions are the complete machine-readable reference.
+See [SPEC.md](../../SPEC.md#error-model) for serialization guarantees.

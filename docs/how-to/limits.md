@@ -1,58 +1,40 @@
-# How-to: choose a safety profile and configure resource limits
+# Choose safety profiles and resource limits
 
-## Goal
-Choose the right safety profile first, then add explicit size/count limits so archive
-handling stays bounded for untrusted inputs.
+A safety profile selects defaults:
 
-## Prerequisites
-- Node `>=24`
-- `npm install`
-- `npm run build`
+- `compatible` favors interoperability with unusual but valid archives.
+- `strict` is the default for controlled inputs.
+- `untrusted` applies tighter defaults for uploaded or remote archives.
 
-## Copy/paste
-```sh
-node examples/configure-safety-and-limits.mjs
-```
-
-Equivalent API pattern:
+Application limits override individual profile defaults:
 
 ```ts
 import { openArchive } from "@ismail-elkorchi/bytefold";
 
 const reader = await openArchive(input, {
-  safetyProfile: "strict",
+  safetyProfile: "untrusted",
   limits: {
+    maxInputBytes: 128 * 1024 * 1024,
+    maxEntries: 10_000,
     maxUncompressedEntryBytes: 64 * 1024 * 1024,
     maxTotalUncompressedBytes: 512 * 1024 * 1024,
+    maxCompressionRatio: 200,
   },
 });
 
 try {
-  const report = await reader.audit();
-  console.log(JSON.stringify({
-    isSafe: report.isSafe,
-    issues: report.issues.map(({ code, severity }) => ({ code, severity })),
-  }, null, 2));
+  await reader.assertSafe();
+  // Read accepted entries.
 } finally {
   await reader.close();
 }
 ```
 
-## Expected output or shape
-- Example output contains a passing configuration plus either a failing audit
-  report or a typed open/read error with a stable code.
-- Tight limits can fail early during `openArchive()` when the parser can prove
-  the archive already exceeds the configured ceiling.
+Set both per-entry and total limits. `maxInputBytes` bounds source transfer,
+while decompressed-size and ratio limits bound expansion. Some formats expose
+enough metadata to reject during `openArchive()`; others fail while auditing or
+streaming. Handle typed limit errors around the whole operation.
 
-## Common failure modes
-- `safetyProfile` is treated as a full substitute for explicit limits.
-- `compatible` is used for untrusted internet-facing input where
-  `untrusted` should be the baseline.
-- Per-entry limits are set but total decompressed/input ceilings are forgotten.
-- Limit failures are expected only from `audit()` even though some readers can
-  reject the archive earlier during open/init.
-
-## Related reference
-- [Reader and writer options](../reference/options.md)
-- [Runtime compatibility](../reference/compat.md)
-- [Error codes](../reference/errors.md)
+See the [options reference](../reference/options.md) for format-specific limits
+and [`examples/configure-safety-and-limits.mjs`](../../examples/configure-safety-and-limits.mjs)
+for a runnable comparison.

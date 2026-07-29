@@ -1,53 +1,41 @@
-# How-to: inspect uploaded archives in browser flows
+# Inspect a browser upload
 
-## Goal
-Open a user-provided archive as a `Blob` and inspect entry metadata before any
-deeper processing.
-
-## Prerequisites
-- Node `>=24` for local verification (browser API-compatible runtime features)
-- `npm install`
-- `npm run build`
-
-## Copy/paste
-Browser-style snippet:
+The web entrypoint accepts `Blob` and `File` objects directly:
 
 ```ts
 import { openArchive } from "@ismail-elkorchi/bytefold/web";
 
 const file = input.files?.[0];
-if (!file) throw new Error("No file selected");
+if (!file) throw new Error("Choose an archive");
 
 const reader = await openArchive(file, { safetyProfile: "untrusted" });
+
 try {
   const report = await reader.audit();
-  if (!report.isSafe) throw new Error("Upload audit failed");
+  if (!report.isSafe) {
+    console.error(report.issues);
+    return;
+  }
 
   for await (const entry of reader.entries()) {
-    console.log(entry.name, entry.size.toString());
+    console.log({
+      name: entry.name,
+      size: entry.size,
+      isDirectory: entry.isDirectory,
+      isSymlink: entry.isSymlink,
+    });
   }
 } finally {
   await reader.close();
 }
 ```
 
-Runnable local example:
+The browser adapter reads `Blob` ZIP inputs with random access. URL inputs must
+use HTTPS and are fully fetched before opening. It does not write to the user's
+filesystem; the application decides what to do with accepted entry streams.
 
-```sh
-node examples/inspect-upload-in-browser.mjs
-```
+Keep typed archive errors intact when presenting failures so unsupported formats,
+password requirements, and unsafe archives do not become an indistinguishable
+generic upload error.
 
-## Expected output or shape
-- JSON output with `format: "zip"` for the fixture input.
-- Entry list with names and sizes.
-
-## Common failure modes
-- Upload flows trust entry names or paths before an audit step.
-- The browser entrypoint is expected to perform filesystem extraction.
-- Password-protected or unsupported formats are surfaced as generic UI errors
-  instead of typed archive failures.
-
-## Related reference
-- [Reader and writer options](../reference/options.md)
-- [Runtime compatibility](../reference/compat.md)
-- [Error codes](../reference/errors.md)
+Runnable version: [`examples/inspect-upload-in-browser.mjs`](../../examples/inspect-upload-in-browser.mjs).

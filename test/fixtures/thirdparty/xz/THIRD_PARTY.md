@@ -20,7 +20,3 @@ License:
 
 Why included:
 - Real-world `.xz` samples that exercise BCJ (x86) and SHA-256 checks without relying on external tools at test time.
-
-Size control:
-- This directory contains only two `.xz` samples and their expected outputs.
-- Package size is tracked by `npm run pack:check`; changes to fixture counts or sizes are reviewed.

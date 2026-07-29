@@ -1,60 +1,33 @@
-# How-to: normalize archives for stable diffs
+# Normalize archives for stable output
 
-## Goal
-Produce deterministic archive bytes so diff/review tooling compares meaningful
-changes instead of metadata noise.
-
-## Prerequisites
-- Node `>=24`
-- `npm install`
-- `npm run build`
-
-## Copy/paste
-```sh
-node examples/normalize-for-diffs.mjs
-```
-
-Equivalent API pattern:
+Normalization rewrites supported archive formats with deterministic ordering and
+metadata:
 
 ```ts
 import { openArchive } from "@ismail-elkorchi/bytefold";
 
 const reader = await openArchive(bytes, { safetyProfile: "strict" });
+
 try {
-  const writable = new WritableStream<Uint8Array>({
-    write(chunk) {
-      // store normalized bytes
-    },
-  });
   if (!reader.normalizeToWritable) {
-    throw new Error("normalizeToWritable is unavailable for this format");
+    throw new Error(`${reader.format} cannot be normalized`);
   }
 
-  const report = await reader.normalizeToWritable(writable, {
+  const report = await reader.normalizeToWritable(output, {
     isDeterministic: true,
   });
 
-  console.log(JSON.stringify({
-    isSuccessful: report.isSuccessful,
-    warningCount: report.summary.warningCount,
-    errorCount: report.summary.errorCount,
-  }, null, 2));
+  if (!report.isSuccessful) {
+    console.error(report.issues);
+    throw new Error("Normalization failed");
+  }
 } finally {
   await reader.close();
 }
 ```
 
-## Expected output or shape
-- JSON output contains `normalizationIsSuccessful: true`.
-- `outputBytes` indicates normalized archive size.
+The optional `normalizeToWritable` member is the capability check. Single-file
+compressed streams do not advertise normalization. A completed output stream is
+not enough to establish success; inspect `isSuccessful` and `issues`.
 
-## Common failure modes
-- CI compares raw archive bytes instead of normalized output.
-- Normalize reports are ignored and file creation is treated as success.
-- The chosen format cannot be deterministically rewritten the way the workflow
-  expects.
-
-## Related reference
-- [Reader and writer options](../reference/options.md)
-- [Error codes](../reference/errors.md)
-- [SPEC.md](../../SPEC.md)
+Runnable version: [`examples/normalize-for-diffs.mjs`](../../examples/normalize-for-diffs.mjs).

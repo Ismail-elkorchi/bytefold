@@ -1,23 +1,22 @@
 # Documentation
 
-`@ismail-elkorchi/bytefold` provides multi-format archive reading and writing with safety profiles and deterministic normalization.
+Start with the [README](../README.md) for installation and a safe first read.
 
-## Tutorial
-- [Tutorial: first safe archive read](tutorial/first-safe-read.md)
+## Common tasks
 
-## How-to
-- [Inspect uploaded archives in browser flows](how-to/inspect-upload-in-browser.md)
-- [Audit before reading entry content](how-to/audit-before-extract.md)
-- [Normalize archives for stable diffs](how-to/normalize-for-diffs.md)
-- [Choose a safety profile and configure limits](how-to/limits.md)
-- [Troubleshoot unsupported, password, and error cases](how-to/troubleshoot-unsupported-password-and-error-cases.md)
-- [Validate, then extract](how-to/validate-then-extract.md)
+- [Audit an archive before reading entries](how-to/audit-before-extract.md)
+- [Inspect a browser upload](how-to/inspect-upload-in-browser.md)
+- [Choose safety profiles and resource limits](how-to/limits.md)
+- [Normalize archives for stable output](how-to/normalize-for-diffs.md)
+- [Handle typed errors](how-to/troubleshoot-unsupported-password-and-error-cases.md)
 
 ## Reference
-- [Error codes](reference/errors.md)
-- [Reader and writer options](reference/options.md)
-- [Runtime compatibility](reference/compat.md)
-- [Behavior specification](../SPEC.md)
 
-## Explanation
-- [Architecture](../ARCHITECTURE.md)
+- [Options](reference/options.md)
+- [Errors](reference/errors.md)
+- [Format and runtime coverage](../SPEC.md#format-and-runtime-support)
+- [Complete behavior contract](../SPEC.md)
+- [Breaking-change history and migration guide](../MIGRATION.md)
+
+Maintainers can find module boundaries and extension points in
+[ARCHITECTURE.md](../ARCHITECTURE.md).

@@ -1,16 +1,6 @@
-/**
- * Goal: Demonstrate stable error codes for unsupported archive input.
- * Prereqs:
- * - Run from repo root after `npm run build`.
- * Run:
- * - `node examples/troubleshoot-errors.mjs`
- * Expected output:
- * - JSON object with `{ isSuccessful: true, name, code, message }`.
- * Safety notes:
- * - Uses an in-memory invalid payload; no filesystem or network access.
- */
 import { ArchiveError, openArchive } from "../dist/index.js";
 import { ZipError } from "../dist/zip/index.js";
+import { isMain } from "./_helpers.mjs";
 
 export async function run() {
   try {
@@ -22,7 +12,6 @@ export async function run() {
     }
 
     const payload = {
-      isSuccessful: true,
       name: error.name,
       code: error.code,
       message: error.message,
@@ -32,6 +21,6 @@ export async function run() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   await run();
 }
