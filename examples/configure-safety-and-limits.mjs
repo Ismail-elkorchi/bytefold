@@ -9,7 +9,8 @@
  * Safety notes:
  * - Uses in-memory fixtures only; no filesystem or network access.
  */
-import { ArchiveError, ZipError, openArchive } from "../dist/index.js";
+import { ArchiveError, openArchive } from "../dist/index.js";
+import { ZipError } from "../dist/zip/index.js";
 import { makeZipBytes } from "./_helpers.mjs";
 
 export async function run() {
@@ -19,18 +20,21 @@ export async function run() {
   ]);
 
   const compatReader = await openArchive(bytes, { safetyProfile: "compatible" });
-  const compatReport = await compatReader.audit();
+  try {
+    const compatReport = await compatReader.audit();
+    const { strictFailureCode, strictFailureMessage } = await captureStrictFailure(bytes);
 
-  const { strictFailureCode, strictFailureMessage } = await captureStrictFailure(bytes);
-
-  const payload = {
-    isSuccessful: true,
-    compatibleIsSafe: compatReport.isSafe,
-    strictFailureCode,
-    strictFailureMessage,
-  };
-  console.log(JSON.stringify(payload, null, 2));
-  return payload;
+    const payload = {
+      isSuccessful: true,
+      compatibleIsSafe: compatReport.isSafe,
+      strictFailureCode,
+      strictFailureMessage,
+    };
+    console.log(JSON.stringify(payload, null, 2));
+    return payload;
+  } finally {
+    await compatReader.close();
+  }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -39,13 +43,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 
 async function captureStrictFailure(bytes) {
   try {
-    await openArchive(bytes, {
+    const reader = await openArchive(bytes, {
       safetyProfile: "strict",
       limits: {
         maxUncompressedEntryBytes: 4,
         maxTotalUncompressedBytes: 8,
       },
     });
+    await reader.close();
     throw new Error("Expected strict limits to fail.");
   } catch (error) {
     if (!(error instanceof ArchiveError || error instanceof ZipError)) {

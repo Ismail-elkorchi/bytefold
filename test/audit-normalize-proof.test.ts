@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
-  ArchiveError,
   createArchiveWriter,
   openArchive,
   type ArchiveNormalizeReport,
@@ -85,7 +84,7 @@ test('audit + normalize roundtrip for compressed tar formats', async () => {
   }
 });
 
-test('single-file formats audit and normalize unsupported', async () => {
+test('single-file formats audit without advertising normalization', async () => {
   const expectedHello = new TextDecoder().decode(await readFile(new URL('../test/fixtures/expected/hello.txt', import.meta.url)));
   const cases: Array<{ name: string; bytes: Uint8Array; options?: ArchiveOpenOptions; expected: string }> = [
     { name: 'gz', bytes: await readFixture('hello.txt.gz'), options: { filename: 'hello.txt.gz' }, expected: expectedHello },
@@ -110,7 +109,7 @@ test('single-file formats audit and normalize unsupported', async () => {
     const text = new TextDecoder().decode(values[0]!);
     assert.equal(text, entry.expected);
 
-    await assertNormalizeUnsupported(reader);
+    assertNormalizationUnavailable(reader);
   }
 });
 
@@ -236,20 +235,6 @@ async function readFixture(name: string): Promise<Uint8Array> {
   return new Uint8Array(await readFile(new URL(`../test/fixtures/${name}`, import.meta.url)));
 }
 
-async function assertNormalizeUnsupported(
-  reader: { normalizeToWritable?: (writable: WritableStream<Uint8Array>) => Promise<unknown> }
-): Promise<void> {
-  const normalizeToWritable = reader.normalizeToWritable?.bind(reader);
-  if (!normalizeToWritable) throw new Error('normalizeToWritable missing');
-  let error: unknown;
-  try {
-    await normalizeToWritable(new WritableStream<Uint8Array>({ write() {} }));
-  } catch (err) {
-    error = err;
-  }
-  assert.ok(error instanceof ArchiveError);
-  assert.equal(error.code, 'ARCHIVE_UNSUPPORTED_FEATURE');
-  const json = error.toJSON();
-  assert.ok(json.message);
-  assert.ok(json.context);
+function assertNormalizationUnavailable(reader: { normalizeToWritable?: unknown }): void {
+  assert.equal(reader.normalizeToWritable, undefined);
 }

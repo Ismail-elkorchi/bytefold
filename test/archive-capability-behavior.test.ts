@@ -5,7 +5,7 @@ import { CompressionError, getCompressionCapabilities } from '@ismail-elkorchi/b
 
 const encoder = new TextEncoder();
 
-test('support matrix: tar.br requires explicit hint', async (t) => {
+test('archive capabilities: tar.br requires an explicit hint', async (t) => {
   const caps = getCompressionCapabilities();
   if (!caps.algorithms.brotli.canCompress || !caps.algorithms.brotli.canDecompress) {
     t.skip('brotli not supported');
@@ -33,7 +33,7 @@ test('support matrix: tar.br requires explicit hint', async (t) => {
   assert.equal(reader.format, 'tar.br');
 });
 
-test('support matrix: capability-gated formats throw typed errors with context', async (t) => {
+test('archive capabilities: unavailable codecs throw typed errors with context', async (t) => {
   const caps = getCompressionCapabilities();
   const candidates: Array<{ algorithm: keyof typeof caps.algorithms; format: 'tar.zst' | 'tar.br' | 'tar.gz' }> = [
     { algorithm: 'zstd', format: 'tar.zst' },

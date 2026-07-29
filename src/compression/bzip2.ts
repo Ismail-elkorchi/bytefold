@@ -1,6 +1,7 @@
 import { throwIfAborted } from '../abort.js';
 import { CompressionError } from '../compress/errors.js';
 import { DEFAULT_RESOURCE_LIMITS } from '../limits.js';
+import { computeRatioLimitBytes } from './ratio.js';
 
 const BLOCK_MAGIC = 0x314159265359n;
 const END_MAGIC = 0x177245385090n;
@@ -91,10 +92,15 @@ type DecodeState = {
 };
 
 function decodeBzip2(input: Uint8Array, options: DecodeOptions): Uint8Array {
+  if (input.length === 0) {
+    throw new CompressionError('COMPRESSION_BZIP2_BAD_DATA', 'Missing bzip2 stream header', {
+      algorithm: 'bzip2'
+    });
+  }
   const maxOutputBytes = options.maxOutputBytes !== undefined ? toBigInt(options.maxOutputBytes) : undefined;
   const maxRatioBytes =
     options.maxCompressionRatio !== undefined
-      ? BigInt(Math.ceil(options.compressedSize * options.maxCompressionRatio))
+      ? computeRatioLimitBytes(BigInt(options.compressedSize), options.maxCompressionRatio)
       : undefined;
   const state: DecodeState = { totalOut: 0n };
   if (options.signal) state.signal = options.signal;
@@ -244,23 +250,21 @@ function decodeBzip2Stream(
         let run = 0;
         let increment = 1;
         while (sym === RUNA || sym === RUNB) {
-          if (sym === RUNA) run += increment;
-          else run += increment * 2;
-          increment <<= 1;
+          run += sym === RUNA ? increment : increment * 2;
+          if (run > decoded.length - decodedLength) {
+            throw new CompressionError('COMPRESSION_BZIP2_BAD_DATA', 'BZip2 block exceeds maximum size');
+          }
+          increment *= 2;
           sym = decodeSymbol();
         }
         const value = mtf[0]!;
         const runLength = run;
-        if (decodedLength + runLength > decoded.length) {
-          throw new CompressionError('COMPRESSION_BZIP2_BAD_DATA', 'BZip2 block exceeds maximum size');
-        }
         for (let i = 0; i < runLength; i += 1) {
           decoded[decodedLength++] = value;
         }
         if (sym === eob) break;
       }
 
-      if (sym === eob) break;
       const idx = sym - 1;
       if (idx < 0 || idx >= mtf.length) {
         throw new CompressionError('COMPRESSION_BZIP2_BAD_DATA', 'BZip2 MTF index out of range');
@@ -280,7 +284,7 @@ function decodeBzip2Stream(
 
     const bwtBlock = decoded.subarray(0, decodedLength);
     const unbwt = inverseBwt(bwtBlock, origPtr);
-    const rleDecoded = decodeRle1(unbwt, state.signal);
+    const rleDecoded = decodeRle1(unbwt, state);
 
     const crc = computeCrc(rleDecoded);
     if ((crc >>> 0) !== (blockCrc >>> 0)) {
@@ -290,13 +294,6 @@ function decodeBzip2Stream(
     combinedCrc = ((combinedCrc << 1) | (combinedCrc >>> 31)) ^ (crc >>> 0);
 
     state.totalOut += BigInt(rleDecoded.length);
-    if (state.maxOutputBytes !== undefined && state.totalOut > state.maxOutputBytes) {
-      throw new CompressionError('COMPRESSION_BZIP2_BAD_DATA', 'BZip2 output exceeds maxOutputBytes');
-    }
-    if (state.maxRatioBytes !== undefined && state.totalOut > state.maxRatioBytes) {
-      throw new CompressionError('COMPRESSION_BZIP2_BAD_DATA', 'BZip2 output exceeds maxCompressionRatio');
-    }
-
     outputChunks.push(rleDecoded);
   }
 }
@@ -345,10 +342,6 @@ class BitReader {
 
   getByteOffset(): number {
     return this.offset;
-  }
-
-  getBitCount(): number {
-    return this.bitCount;
   }
 }
 
@@ -448,6 +441,16 @@ function buildHuffmanTable(lengths: number[]): HuffmanTable {
   if (!Number.isFinite(minLen) || maxLen === 0) {
     throw new CompressionError('COMPRESSION_BZIP2_BAD_DATA', 'Invalid bzip2 Huffman table');
   }
+  let availableCodes = 1;
+  for (let length = 1; length <= maxLen; length += 1) {
+    availableCodes *= 2;
+    for (const value of lengths) {
+      if (value === length) availableCodes -= 1;
+    }
+    if (availableCodes < 0) {
+      throw new CompressionError('COMPRESSION_BZIP2_BAD_DATA', 'Over-subscribed bzip2 Huffman table');
+    }
+  }
 
   const limit = new Int32Array(maxLen + 1);
   const base = new Int32Array(maxLen + 2);
@@ -503,7 +506,11 @@ function decodeHuffman(reader: BitReader, table: HuffmanTable): number {
   if (codeLength > table.maxLen) {
     throw new CompressionError('COMPRESSION_BZIP2_BAD_DATA', 'Invalid bzip2 Huffman code');
   }
-  return table.perm[code - table.base[codeLength]!]!;
+  const index = code - table.base[codeLength]!;
+  if (index < 0 || index >= table.perm.length) {
+    throw new CompressionError('COMPRESSION_BZIP2_BAD_DATA', 'Invalid bzip2 Huffman code');
+  }
+  return table.perm[index]!;
 }
 
 function inverseBwt(data: Uint8Array, origPtr: number): Uint8Array {
@@ -533,14 +540,15 @@ function inverseBwt(data: Uint8Array, origPtr: number): Uint8Array {
   return out;
 }
 
-function decodeRle1(data: Uint8Array, signal?: AbortSignal): Uint8Array {
-  const out: number[] = [];
+function decodeRle1(data: Uint8Array, state: DecodeState): Uint8Array {
+  const blockOutputLimit = resolveBzip2BlockOutputLimit(state);
+  let outputLength = 0;
   let runByte = -1;
   let runCount = 0;
   for (let i = 0; i < data.length; i += 1) {
-    if (signal && (i & 0x3fff) === 0) throwIfAborted(signal);
+    if (state.signal && (i & 0x3fff) === 0) throwIfAborted(state.signal);
     const value = data[i]!;
-    out.push(value);
+    outputLength += 1;
     if (value === runByte) {
       runCount += 1;
     } else {
@@ -552,14 +560,72 @@ function decodeRle1(data: Uint8Array, signal?: AbortSignal): Uint8Array {
         throw new CompressionError('COMPRESSION_BZIP2_BAD_DATA', 'Truncated bzip2 RLE data');
       }
       const extra = data[++i]!;
-      for (let j = 0; j < extra; j += 1) {
-        out.push(value);
-      }
+      outputLength += extra;
+      runCount = 0;
+      runByte = -1;
+    }
+    if (outputLength > blockOutputLimit) {
+      enforceBzip2OutputLimit(state, outputLength);
+    }
+  }
+
+  const output = new Uint8Array(outputLength);
+  let outputOffset = 0;
+  runByte = -1;
+  runCount = 0;
+  for (let i = 0; i < data.length; i += 1) {
+    const value = data[i]!;
+    output[outputOffset++] = value;
+    if (value === runByte) {
+      runCount += 1;
+    } else {
+      runByte = value;
+      runCount = 1;
+    }
+    if (runCount === 4) {
+      const extra = data[++i]!;
+      output.fill(value, outputOffset, outputOffset + extra);
+      outputOffset += extra;
       runCount = 0;
       runByte = -1;
     }
   }
-  return Uint8Array.from(out);
+  return output;
+}
+
+function resolveBzip2BlockOutputLimit(state: DecodeState): number {
+  let remaining: bigint | undefined;
+  if (state.maxOutputBytes !== undefined) {
+    remaining = state.maxOutputBytes - state.totalOut;
+  }
+  if (state.maxRatioBytes !== undefined) {
+    const ratioRemaining = state.maxRatioBytes - state.totalOut;
+    if (remaining === undefined || ratioRemaining < remaining) remaining = ratioRemaining;
+  }
+  if (remaining === undefined || remaining > BigInt(Number.MAX_SAFE_INTEGER)) {
+    return Number.POSITIVE_INFINITY;
+  }
+  return remaining < 0n ? -1 : Number(remaining);
+}
+
+function enforceBzip2OutputLimit(state: DecodeState, blockBytes: number): void {
+  const observed = state.totalOut + BigInt(blockBytes);
+  if (state.maxOutputBytes !== undefined && observed > state.maxOutputBytes) {
+    throwBzip2OutputLimit('maxOutputBytes', state.maxOutputBytes, observed);
+  }
+  if (state.maxRatioBytes !== undefined && observed > state.maxRatioBytes) {
+    throwBzip2OutputLimit('maxCompressionRatio', state.maxRatioBytes, observed);
+  }
+}
+
+function throwBzip2OutputLimit(name: string, limit: bigint, observed: bigint): never {
+  throw new CompressionError('COMPRESSION_RESOURCE_LIMIT', `BZip2 output exceeds ${name}`, {
+    algorithm: 'bzip2',
+    context: {
+      limitBytes: limit.toString(),
+      observedBytes: observed.toString()
+    }
+  });
 }
 
 function computeCrc(data: Uint8Array): number {

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { ArchiveError, createArchiveWriter, openArchive } from '@ismail-elkorchi/bytefold';
-import { getCompressionCapabilities } from '@ismail-elkorchi/bytefold/compress';
+import { createArchiveWriter, openArchive } from '@ismail-elkorchi/bytefold';
+import { CompressionError } from '@ismail-elkorchi/bytefold/compress';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -65,72 +65,22 @@ test('createArchiveWriter supports tar.gz alias', async () => {
   });
 });
 
-test('createArchiveWriter supports gz single-file', async () => {
-  await withTempDir(async (dir) => {
-    const bytes = await writeArchive('gz', [{ name: 'ignored.txt', data: encoder.encode('hello gz') }]);
-    const filePath = path.join(dir, 'hello.txt.gz');
-    await writeFile(filePath, bytes);
-    const payload = new Uint8Array(await readFile(filePath));
-    const reader = await openArchive(payload, { filename: 'hello.txt.gz' });
-    assert.equal(reader.format, 'gz');
-    const entries = await collectEntries(reader);
-    assert.deepEqual(Object.keys(entries), ['hello.txt']);
-    assert.equal(decoder.decode(entries['hello.txt']!), 'hello gz');
-  });
-});
-
-test('createArchiveWriter supports br single-file and requires hint', async () => {
-  const caps = getCompressionCapabilities();
-  if (!caps.algorithms.brotli.canCompress || !caps.algorithms.brotli.canDecompress) {
-    assert.fail('brotli support is required by the support matrix; update runtime policy or SPEC.md if unavailable');
-  }
-  const bytes = await writeArchive('br', [{ name: 'ignored.txt', data: encoder.encode('hello br') }]);
-
-  await assert.rejects(
-    async () => {
-      await openArchive(bytes);
-    },
-    (err: unknown) => err instanceof ArchiveError && err.code === 'ARCHIVE_UNSUPPORTED_FORMAT'
+test('archive writers reject compression tuning that does not apply to their codec', async () => {
+  const writer = createArchiveWriter(
+    'tgz',
+    new WritableStream<Uint8Array>({ write() {} }),
+    { compression: { quality: 4 } }
   );
-
-  const reader = await openArchive(bytes, { format: 'br', filename: 'hello.txt.br' });
-  assert.equal(reader.format, 'br');
-  const entries = await collectEntries(reader);
-  assert.deepEqual(Object.keys(entries), ['hello.txt']);
-  assert.equal(decoder.decode(entries['hello.txt']!), 'hello br');
+  await assert.rejects(
+    () => writer.add('data', encoder.encode('invalid tuning')),
+    (err: unknown) =>
+      err instanceof CompressionError &&
+      err.code === 'COMPRESSION_INVALID_OPTIONS' &&
+      err.context?.['option'] === 'quality'
+  );
 });
 
-test('createArchiveWriter supports zst single-file', async () => {
-  const caps = getCompressionCapabilities();
-  if (!caps.algorithms.zstd.canCompress || !caps.algorithms.zstd.canDecompress) {
-    assert.fail('zstd support is required by the support matrix; update runtime policy or SPEC.md if unavailable');
-  }
-  const bytes = await writeArchive('zst', [{ name: 'ignored.txt', data: encoder.encode('hello zst') }]);
-  const reader = await openArchive(bytes, { filename: 'hello.txt.zst' });
-  assert.equal(reader.format, 'zst');
-  const entries = await collectEntries(reader);
-  assert.deepEqual(Object.keys(entries), ['hello.txt']);
-  assert.equal(decoder.decode(entries['hello.txt']!), 'hello zst');
-});
-
-test('unsupported writer formats throw typed errors', async () => {
-  const formats: Array<'bz2' | 'tar.bz2' | 'xz' | 'tar.xz'> = ['bz2', 'tar.bz2', 'xz', 'tar.xz'];
-  for (const format of formats) {
-    let error: unknown;
-    try {
-      createArchiveWriter(format, new WritableStream<Uint8Array>({ write() {} }));
-    } catch (err) {
-      error = err;
-    }
-    assert.ok(error instanceof ArchiveError, `expected ArchiveError for ${format}`);
-    assert.equal(error.code, 'ARCHIVE_UNSUPPORTED_FORMAT');
-    const json = error.toJSON();
-    assert.ok(json.message);
-    assert.ok(json.context);
-  }
-});
-
-type WriterFormat = 'tgz' | 'tar.gz' | 'gz' | 'br' | 'zst';
+type WriterFormat = 'tgz' | 'tar.gz';
 
 async function writeArchive(
   format: WriterFormat,

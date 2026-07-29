@@ -3,11 +3,11 @@ import { readUint32LE } from '../binary.js';
 import { Crc32 } from '../crc32.js';
 import { CompressionError } from '../compress/errors.js';
 import { DEFAULT_RESOURCE_LIMITS } from '../limits.js';
+import { decodeLzma2DictionarySize, readXzVli } from './xzFormat.js';
 
 const HEADER_MAGIC = new Uint8Array([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
 const FOOTER_MAGIC = new Uint8Array([0x59, 0x5a]);
 const LZMA2_FILTER_ID = 0x21n;
-const MAX_VLI = (1n << 63n) - 1n;
 
 export type XzScanResult = {
   maxDictionaryBytes: number;
@@ -213,7 +213,6 @@ function readBlockDictionarySize(data: Uint8Array, blockOffset: number): number 
   const headerSizeByte = data[blockOffset]!;
   if (headerSizeByte === 0x00) return null;
   const headerSize = (headerSizeByte + 1) * 4;
-  if (headerSize < 8 || headerSize > 1024) return null;
   const headerEnd = blockOffset + headerSize;
   if (headerEnd > data.length) return null;
   const header = data.subarray(blockOffset, headerEnd);
@@ -226,7 +225,6 @@ function readBlockDictionarySize(data: Uint8Array, blockOffset: number): number 
   const flags = header[offset++]!;
   if ((flags & 0x3c) !== 0) return null;
   const filterCount = (flags & 0x03) + 1;
-  if (filterCount > 4) return null;
   const hasCompressedSize = (flags & 0x40) !== 0;
   const hasUncompressedSize = (flags & 0x80) !== 0;
   if (hasCompressedSize) {
@@ -260,37 +258,16 @@ function readBlockDictionarySize(data: Uint8Array, blockOffset: number): number 
   }
 
   if (lastFilter !== LZMA2_FILTER_ID || dictProp === null) return null;
-  const dictSize = decodeDictionarySize(dictProp);
+  const dictSize = decodeLzma2DictionarySize(dictProp);
   if (dictSize === null) return null;
   return dictSize;
 }
 
-function decodeDictionarySize(props: number): number | null {
-  const bits = props & 0x3f;
-  if (bits > 40) return null;
-  if (bits === 40) return 0xffffffff;
-  const base = 2 | (bits & 1);
-  const shift = (bits >> 1) + 11;
-  return base * 2 ** shift;
-}
-
 function readVli(buffer: Uint8Array, start: number, end: number): { value: bigint; offset: number } {
-  let offset = start;
-  let value = 0n;
-  let shift = 0n;
-  for (let i = 0; i < 9; i += 1) {
-    if (offset >= end) {
-      throw xzBadData('XZ index truncated');
-    }
-    const byte = buffer[offset++]!;
-    value |= BigInt(byte & 0x7f) << shift;
-    if ((byte & 0x80) === 0) {
-      if (value > MAX_VLI) throw xzBadData('XZ VLI exceeds 63 bits');
-      return { value, offset };
-    }
-    shift += 7n;
-  }
-  throw xzBadData('XZ VLI is too long');
+  const result = readXzVli(buffer, start, end);
+  if (result.status === 'complete') return result;
+  if (result.status === 'incomplete') throw xzBadData('XZ index truncated');
+  throw xzBadData('Invalid XZ VLI encoding');
 }
 
 function pad4(value: bigint): bigint {

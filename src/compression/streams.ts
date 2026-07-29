@@ -3,6 +3,8 @@ import { createBzip2DecompressStream } from './bzip2.js';
 import { createXzDecompressStream } from './xz.js';
 import type { SafetyProfile } from '../compress/types.js';
 import { createWebCompressionStream, supportsWebCompressionStream } from './webStreams.js';
+import { validateCompressionTuning } from './options.js';
+import { createZstdDecompressStream } from './zstd.js';
 
 export type CompressionAlgorithm = 'gzip' | 'deflate' | 'deflate-raw' | 'brotli' | 'zstd' | 'bzip2' | 'xz';
 export type CompressionMode = 'compress' | 'decompress';
@@ -22,6 +24,8 @@ export interface CompressionTransformOptions {
   maxCompressionRatio?: number;
   maxDictionaryBytes?: bigint | number;
   maxBufferedInputBytes?: number;
+  maxXzIndexRecords?: number;
+  maxXzIndexBytes?: number;
   maxBzip2BlockSize?: number;
   safetyProfile?: SafetyProfile;
 }
@@ -75,18 +79,34 @@ async function createTransform(
       ...(options.maxCompressionRatio !== undefined ? { maxCompressionRatio: options.maxCompressionRatio } : {}),
       ...(options.maxDictionaryBytes !== undefined ? { maxDictionaryBytes: options.maxDictionaryBytes } : {}),
       ...(options.maxBufferedInputBytes !== undefined ? { maxBufferedInputBytes: options.maxBufferedInputBytes } : {}),
+      ...(options.maxXzIndexRecords !== undefined ? { maxIndexRecords: options.maxXzIndexRecords } : {}),
+      ...(options.maxXzIndexBytes !== undefined ? { maxIndexBytes: options.maxXzIndexBytes } : {}),
       ...(options.safetyProfile ? { safetyProfile: options.safetyProfile } : {})
     });
     return attachProgress(transform, options.onProgress);
   }
   const nodeBackend = await getNodeBackend();
   if (nodeBackend?.supports(algorithm, mode)) {
-    const transform = nodeBackend.create(algorithm, mode, options);
+    if (mode === 'compress') validateCompressionTuning(options, 'node-zlib');
+    const transform =
+      algorithm === 'zstd' && mode === 'decompress'
+        ? createZstdDecompressStream(
+            () => nodeBackend.create(algorithm, mode),
+            options.signal
+          )
+        : nodeBackend.create(algorithm, mode, options);
     return attachProgress(transform, options.onProgress);
   }
 
   if (supportsWebCompression(algorithm, mode)) {
-    const transform = createWebCompressionTransform(algorithm, mode, options.signal);
+    if (mode === 'compress') validateCompressionTuning(options, 'web');
+    const transform =
+      algorithm === 'zstd' && mode === 'decompress'
+        ? createZstdDecompressStream(
+            () => createWebCompressionTransform(algorithm, mode),
+            options.signal
+          )
+        : createWebCompressionTransform(algorithm, mode, options.signal);
     return attachProgress(transform, options.onProgress);
   }
 

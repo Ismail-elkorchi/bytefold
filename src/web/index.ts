@@ -25,11 +25,6 @@ export type { ArchiveReader, ArchiveWriter } from '../archive/index.js';
 /** Create archive writers from Web runtime entrypoint. */
 export { createArchiveWriter };
 
-/** ZIP APIs and ZIP-domain types from Web runtime entrypoint. */
-export * from '../zip/index.js';
-/** TAR APIs and TAR-domain types from Web runtime entrypoint. */
-export * from '../tar/index.js';
-
 /** Inputs accepted by the Web runtime adapter. */
 export type WebArchiveInput =
   | Uint8Array

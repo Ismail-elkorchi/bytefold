@@ -1,0 +1,1475 @@
+import { ArchiveError } from './errors.js';
+import type {
+  ArchiveAuditReport,
+  ArchiveDetectionReport,
+  ArchiveEntry,
+  ArchiveFormat,
+  ArchiveInputKind,
+  ArchiveIssueSeverity,
+  ArchiveLimits,
+  ArchiveNormalizeReport,
+  ArchiveOpenOptions,
+  SafetyProfile
+} from './types.js';
+import type {
+  ArchiveAuditOptions,
+  ArchiveInput,
+  ArchiveNormalizeOptions,
+  ArchiveReader
+} from './contracts.js';
+import { throwIfAborted } from '../abort.js';
+import { readAllBytes } from '../streams/buffer.js';
+import { readableFromBytes } from '../streams/web.js';
+import { readBzip2BlockSize } from '../compression/bzip2.js';
+import { scanXzResourceRequirements } from '../compression/xzScan.js';
+import {
+  formatXzCheck,
+  isSupportedXzCheck,
+  isXzStream,
+  readXzCheckType
+} from '../compression/xzFormat.js';
+import { isZstdStream } from '../compression/zstd.js';
+import { createDecompressor } from '../compress/index.js';
+import { CompressionError } from '../compress/errors.js';
+import { crc32 } from '../crc32.js';
+import { BlobRandomAccess } from '../reader/RandomAccess.js';
+import { ZipReader } from '../reader/ZipReader.js';
+import type {
+  ZipAuditOptions,
+  ZipReaderOptions,
+  ZipReaderOpenOptions
+} from '../types.js';
+import { TarReader } from '../tar/TarReader.js';
+import type {
+  TarAuditOptions,
+  TarNormalizeOptions,
+  TarReaderOptions
+} from '../tar/types.js';
+import type { CompressionAlgorithm } from '../compress/types.js';
+import { UNTRUSTED_RESOURCE_LIMITS, DEFAULT_RESOURCE_LIMITS } from '../limits.js';
+import { resolveXzDictionaryLimit, resolveXzIndexLimits } from './xzPreflight.js';
+import { isZipSignature, preflightZip, resolveZipPreflightLimits, shouldPreflightZip } from './zipPreflight.js';
+import { decodeNullTerminatedUtf8 } from '../binary.js';
+
+export type ArchivePreflightResourceInfo = {
+  algorithm: 'bzip2' | 'xz';
+  requiredBlockSize?: number;
+  requiredDictionaryBytes?: number;
+  requiredIndexRecords?: number;
+  requiredIndexBytes?: number;
+  isComplete?: boolean;
+  requiredBlockHeaderCount?: number;
+  blockHeaderLimit?: number;
+};
+
+export type ArchiveZipDetection = {
+  inputKind: ArchiveInputKind;
+  confidence: ArchiveDetectionReport['confidence'];
+  notes: string[];
+};
+
+export type ArchiveOpenContext = {
+  preflight?: ArchivePreflightResourceInfo;
+};
+
+const DEFAULT_LIMITS: Required<ArchiveLimits> = DEFAULT_RESOURCE_LIMITS;
+const UNTRUSTED_LIMITS: Required<ArchiveLimits> = UNTRUSTED_RESOURCE_LIMITS;
+
+/**
+ * Core archive opening implementation used by the public facade and runtime adapters.
+ *
+ * @example
+ * ```ts
+ * import { openArchive } from "../../mod.ts";
+ *
+ * const reader = await openArchive(bytes, { safetyProfile: "untrusted" });
+ * const report = await reader.audit();
+ * if (!report.isSafe) throw new Error("Unsafe archive");
+ * ```
+ */
+export async function openArchive(input: ArchiveInput, options?: ArchiveOpenOptions): Promise<ArchiveReader> {
+  return openArchiveWithContext(input, options);
+}
+
+/** @internal Open an archive with transport-specific preflight information. */
+export async function openArchiveWithContext(
+  input: ArchiveInput,
+  options?: ArchiveOpenOptions,
+  context: ArchiveOpenContext = {}
+): Promise<ArchiveReader> {
+  const formatOption = options?.format ?? 'auto';
+  if (isBlobInput(input)) {
+    const openedZip = await maybeOpenZipFromBlob(input, formatOption, options);
+    if (openedZip) return openedZip;
+  }
+  const inputKind = resolveInputKind(input, options?.inputKind);
+  const data = await resolveInput(input, options);
+  const notes: string[] = [];
+  let confidence: ArchiveDetectionReport['confidence'] = 'high';
+
+  let format: ArchiveFormat | undefined;
+  if (formatOption !== 'auto') {
+    format = formatOption;
+    notes.push('Format forced by options.format');
+  } else {
+    const hinted = formatFromFilename(options?.filename);
+    if (hinted) {
+      format = hinted;
+      confidence = 'medium';
+      notes.push('Format inferred from filename');
+    } else {
+      format = detectFormat(data);
+      if (!format) {
+        throw new ArchiveError('ARCHIVE_UNSUPPORTED_FORMAT', 'Unable to detect archive format');
+      }
+      notes.push('Format inferred from magic bytes');
+    }
+  }
+
+  const result = await openWithFormat(format, data, options, context);
+  const report = buildDetectionReport(inputKind, result.format, confidence, [...notes, ...result.notes]);
+  const reader = result.reader;
+  reader.detection = report;
+  return reader;
+}
+
+async function maybeOpenZipFromBlob(
+  input: Blob,
+  formatOption: ArchiveFormat | 'auto',
+  options?: ArchiveOpenOptions
+): Promise<ArchiveReader | undefined> {
+  const filename = options?.filename;
+  if (shouldPreflightZip(formatOption, filename)) {
+    const detection = buildZipDetection(
+      'blob',
+      formatOption === 'zip' ? 'forced' : 'filename'
+    );
+    return openZipFromRandomAccess(new BlobRandomAccess(input), detection, options);
+  }
+  if (formatOption !== 'auto') return undefined;
+  const reader = new BlobRandomAccess(input);
+  try {
+    const signature = await reader.read(0n, 4, options?.signal);
+    if (!isZipSignature(signature)) {
+      await reader.close();
+      return undefined;
+    }
+    const detection = buildZipDetection('blob', 'magic');
+    return openZipFromRandomAccess(reader, detection, options);
+  } catch (err) {
+    await reader.close().catch(() => {});
+    throw err;
+  }
+}
+
+function buildZipDetection(
+  inputKind: ArchiveInputKind,
+  source: 'forced' | 'filename' | 'magic'
+): ArchiveZipDetection {
+  if (source === 'forced') {
+    return { inputKind, confidence: 'high', notes: ['Format forced by options.format'] };
+  }
+  if (source === 'filename') {
+    return { inputKind, confidence: 'medium', notes: ['Format inferred from filename'] };
+  }
+  return { inputKind, confidence: 'high', notes: ['Format inferred from magic bytes'] };
+}
+
+function defaultLimitsForSafetyProfile(safetyProfile: SafetyProfile): Required<ArchiveLimits> {
+  return safetyProfile === 'untrusted' ? UNTRUSTED_LIMITS : DEFAULT_LIMITS;
+}
+
+function normalizeArchiveLimits(
+  limits?: ArchiveLimits,
+  defaults: Required<ArchiveLimits> = DEFAULT_LIMITS
+): Required<ArchiveLimits> {
+  const maxTotalDecompressedBytes =
+    limits?.maxTotalDecompressedBytes ?? limits?.maxTotalUncompressedBytes ?? defaults.maxTotalDecompressedBytes;
+  const maxTotalUncompressedBytes =
+    limits?.maxTotalUncompressedBytes ?? limits?.maxTotalDecompressedBytes ?? defaults.maxTotalUncompressedBytes;
+  return {
+    maxEntries: limits?.maxEntries ?? defaults.maxEntries,
+    maxUncompressedEntryBytes: limits?.maxUncompressedEntryBytes ?? defaults.maxUncompressedEntryBytes,
+    maxTotalUncompressedBytes,
+    maxTotalDecompressedBytes,
+    maxCompressionRatio: limits?.maxCompressionRatio ?? defaults.maxCompressionRatio,
+    maxDictionaryBytes: limits?.maxDictionaryBytes ?? defaults.maxDictionaryBytes,
+    maxXzDictionaryBytes: limits?.maxXzDictionaryBytes ?? limits?.maxDictionaryBytes ?? defaults.maxXzDictionaryBytes,
+    maxXzBufferedBytes: limits?.maxXzBufferedBytes ?? defaults.maxXzBufferedBytes,
+    maxXzIndexRecords: limits?.maxXzIndexRecords ?? defaults.maxXzIndexRecords,
+    maxXzIndexBytes: limits?.maxXzIndexBytes ?? defaults.maxXzIndexBytes,
+    maxXzPreflightBlockHeaders: limits?.maxXzPreflightBlockHeaders ?? defaults.maxXzPreflightBlockHeaders,
+    maxZipCentralDirectoryBytes: limits?.maxZipCentralDirectoryBytes ?? defaults.maxZipCentralDirectoryBytes,
+    maxZipCommentBytes: limits?.maxZipCommentBytes ?? defaults.maxZipCommentBytes,
+    maxZipEocdSearchBytes: limits?.maxZipEocdSearchBytes ?? defaults.maxZipEocdSearchBytes,
+    maxBzip2BlockSize: limits?.maxBzip2BlockSize ?? defaults.maxBzip2BlockSize,
+    maxInputBytes: limits?.maxInputBytes ?? defaults.maxInputBytes
+  };
+}
+
+type ArchiveReaderSettings = {
+  safetyProfile: SafetyProfile;
+  limits: Required<ArchiveLimits>;
+};
+
+function resolveArchiveReaderSettings(options?: ArchiveOpenOptions): ArchiveReaderSettings {
+  const safetyProfile = options?.safetyProfile ?? 'strict';
+  return {
+    safetyProfile,
+    limits: normalizeArchiveLimits(options?.limits, defaultLimitsForSafetyProfile(safetyProfile))
+  };
+}
+
+function resolveZipStrict(options?: ArchiveOpenOptions): boolean {
+  const safetyProfile = options?.safetyProfile ?? 'strict';
+  return safetyProfile !== 'compatible';
+}
+
+function buildZipReaderOptions(options?: ArchiveOpenOptions): ZipReaderOptions {
+  const zipOptions: ZipReaderOptions = { ...(options?.zip ?? {}) };
+  const safetyProfile = options?.safetyProfile;
+  if (safetyProfile !== undefined) zipOptions.safetyProfile = safetyProfile;
+  if (options?.limits !== undefined) zipOptions.limits = options.limits;
+  if (options?.password !== undefined) zipOptions.password = options.password;
+  return zipOptions;
+}
+
+async function openZipFromRandomAccess(
+  reader: BlobRandomAccess,
+  detection: ArchiveZipDetection,
+  options?: ArchiveOpenOptions
+): Promise<ArchiveReader> {
+  try {
+    const limits = resolveZipPreflightLimits(options?.limits, options?.safetyProfile);
+    await preflightZip(reader, {
+      strict: resolveZipStrict(options),
+      limits,
+      ...(options?.signal ? { signal: options.signal } : {})
+    });
+    const zipOptions = buildZipReaderOptions(options);
+    const zipReader = await ZipReader.fromRandomAccess(reader, zipOptions);
+    return createZipArchiveReader(zipReader, detection, options);
+  } catch (err) {
+    await reader.close().catch(() => {});
+    throw err;
+  }
+}
+
+/** @internal Adapt an already-open ZIP subsystem reader to the archive facade. */
+export function createZipArchiveReader(
+  reader: ZipReader,
+  detection: ArchiveZipDetection,
+  options?: ArchiveOpenOptions
+): ArchiveReader {
+  const openOptions: ZipReaderOpenOptions = {
+    ...(options?.password !== undefined ? { password: options.password } : {}),
+    ...(options?.signal ? { signal: options.signal } : {})
+  };
+  const archiveReader = new ZipArchiveReader(
+    reader,
+    Object.keys(openOptions).length > 0 ? openOptions : undefined
+  );
+  archiveReader.detection = buildDetectionReport(
+    detection.inputKind,
+    'zip',
+    detection.confidence,
+    detection.notes
+  );
+  return archiveReader;
+}
+
+async function openWithFormat(
+  format: ArchiveFormat,
+  data: Uint8Array,
+  options?: ArchiveOpenOptions,
+  context: ArchiveOpenContext = {}
+): Promise<{ reader: ArchiveReader; format: ArchiveFormat; notes: string[] }> {
+  const notes: string[] = [];
+  const resolved = resolveArchiveReaderSettings(options);
+  if (format === 'zip') {
+    const zipOptions: ZipReaderOptions = { ...(options?.zip ?? {}) };
+    const safetyProfile = options?.safetyProfile;
+    if (safetyProfile !== undefined) zipOptions.safetyProfile = safetyProfile;
+    if (options?.limits !== undefined) zipOptions.limits = options.limits;
+    if (options?.password !== undefined) zipOptions.password = options.password;
+    const reader = await ZipReader.fromUint8Array(data, zipOptions);
+    const openOptions: ZipReaderOpenOptions = {
+      ...(options?.password !== undefined ? { password: options.password } : {}),
+      ...(options?.signal ? { signal: options.signal } : {})
+    };
+    return {
+      reader: new ZipArchiveReader(reader, Object.keys(openOptions).length > 0 ? openOptions : undefined),
+      format: 'zip',
+      notes
+    };
+  }
+  if (format === 'tar') {
+    const tarOptions: TarReaderOptions = { ...(options?.tar ?? {}) };
+    if (options?.safetyProfile !== undefined) tarOptions.safetyProfile = options.safetyProfile;
+    if (options?.limits !== undefined) tarOptions.limits = options.limits;
+    const reader = await TarReader.fromUint8Array(data, tarOptions);
+    return {
+      reader: new TarArchiveReader(reader, resolved, 'tar'),
+      format: 'tar',
+      notes
+    };
+  }
+  if (format === 'gz' || format === 'tgz' || format === 'tar.gz') {
+    const header = parseGzipHeader(data);
+    const gzipOptions: ArchiveOpenOptions = {
+      ...(options ?? {}),
+      safetyProfile: resolved.safetyProfile,
+      limits: resolved.limits
+    };
+    const decompressed = await gunzipToBytes(data, gzipOptions);
+    if (format !== 'gz' || detectFormat(decompressed) === 'tar') {
+      if (format === 'gz') {
+        notes.push('TAR layer detected inside gzip payload');
+      }
+      const tarOptions: TarReaderOptions = {
+        ...(options?.safetyProfile !== undefined ? { safetyProfile: options.safetyProfile } : {}),
+        ...(options?.limits !== undefined ? { limits: options.limits } : {})
+      };
+      const tarReader = await TarReader.fromUint8Array(decompressed, tarOptions);
+      return {
+        reader: new TarArchiveReader(
+          tarReader,
+          resolved,
+          'tgz'
+        ),
+        format: 'tgz',
+        notes
+      };
+    }
+    const name = inferGzipEntryName(header, options?.filename);
+    return {
+      reader: new GzipArchiveReader(decompressed, header, name, resolved),
+      format: 'gz',
+      notes
+    };
+  }
+  if (format === 'zst' || format === 'tar.zst') {
+    const decompressed = await decompressToBytes(data, 'zstd', options);
+    if (format === 'tar.zst' || detectFormat(decompressed) === 'tar') {
+      if (format !== 'tar.zst') {
+        notes.push('TAR layer detected inside zstd payload');
+      }
+      const tarOptions: TarReaderOptions = {
+        ...(options?.safetyProfile !== undefined ? { safetyProfile: options.safetyProfile } : {}),
+        ...(options?.limits !== undefined ? { limits: options.limits } : {})
+      };
+      const tarReader = await TarReader.fromUint8Array(decompressed, tarOptions);
+      return {
+        reader: new TarArchiveReader(
+          tarReader,
+          resolved,
+          'tar.zst'
+        ),
+        format: 'tar.zst',
+        notes
+      };
+    }
+    const name = inferZstdEntryName(options?.filename);
+    return {
+      reader: new CompressedArchiveReader(decompressed, 'zstd', name, undefined, resolved),
+      format: 'zst',
+      notes
+    };
+  }
+  if (format === 'br' || format === 'tar.br') {
+    const decompressed = await decompressToBytes(data, 'brotli', options);
+    if (format === 'tar.br' || detectFormat(decompressed) === 'tar') {
+      if (format !== 'tar.br') {
+        notes.push('TAR layer detected inside brotli payload');
+      }
+      const tarOptions: TarReaderOptions = {
+        ...(options?.safetyProfile !== undefined ? { safetyProfile: options.safetyProfile } : {}),
+        ...(options?.limits !== undefined ? { limits: options.limits } : {})
+      };
+      const tarReader = await TarReader.fromUint8Array(decompressed, tarOptions);
+      return {
+        reader: new TarArchiveReader(
+          tarReader,
+          resolved,
+          'tar.br'
+        ),
+        format: 'tar.br',
+        notes
+      };
+    }
+    const name = inferBrotliEntryName(options?.filename);
+    return {
+      reader: new CompressedArchiveReader(decompressed, 'brotli', name, undefined, resolved),
+      format: 'br',
+      notes
+    };
+  }
+  if (format === 'bz2' || format === 'tar.bz2') {
+    const preflight: ArchivePreflightResourceInfo | undefined = (() => {
+      const size = readBzip2BlockSize(data);
+      return size !== undefined
+        ? {
+            algorithm: 'bzip2',
+            requiredBlockSize: size,
+            isComplete: false
+          }
+        : undefined;
+    })();
+    enforceResourceLimits(preflight, resolved.limits, resolved.safetyProfile);
+    const decompressed = await decompressToBytes(data, 'bzip2', options);
+    if (format === 'tar.bz2' || detectFormat(decompressed) === 'tar') {
+      if (format !== 'tar.bz2') {
+        notes.push('TAR layer detected inside bzip2 payload');
+      }
+      const tarOptions: TarReaderOptions = {
+        ...(options?.safetyProfile !== undefined ? { safetyProfile: options.safetyProfile } : {}),
+        ...(options?.limits !== undefined ? { limits: options.limits } : {})
+      };
+      const tarReader = await TarReader.fromUint8Array(decompressed, tarOptions);
+      return {
+        reader: new TarArchiveReader(
+          tarReader,
+          resolved,
+          'tar.bz2',
+          preflight
+        ),
+        format: 'tar.bz2',
+        notes
+      };
+    }
+    const name = inferBzip2EntryName(options?.filename);
+    return {
+      reader: new CompressedArchiveReader(decompressed, 'bzip2', name, preflight, resolved),
+      format: 'bz2',
+      notes
+    };
+  }
+  if (format === 'xz' || format === 'tar.xz') {
+    const safetyProfile = resolved.safetyProfile;
+    const checkType = readXzCheckType(data);
+    if (checkType !== undefined && !isSupportedXzCheck(checkType) && safetyProfile === 'compatible') {
+      notes.push(`XZ check type ${formatXzCheck(checkType)} is not verified in compatible safety profile`);
+    }
+    const seekablePreflight = context.preflight;
+    const preflight: ArchivePreflightResourceInfo | undefined = (() => {
+      const indexLimits = resolveXzIndexLimits(resolved.limits, safetyProfile);
+      const scan = scanXzResourceRequirements(data, {
+        ...(options?.signal ? { signal: options.signal } : {}),
+        maxIndexBytes: indexLimits.maxIndexBytes,
+        maxIndexRecords: indexLimits.maxIndexRecords
+      });
+      if (scan) {
+        const merged: ArchivePreflightResourceInfo = {
+          algorithm: 'xz',
+          requiredDictionaryBytes: scan.maxDictionaryBytes,
+          requiredIndexRecords: scan.requiredIndexRecords,
+          requiredIndexBytes: scan.requiredIndexBytes
+        };
+        if (seekablePreflight?.isComplete === false) {
+          merged.isComplete = false;
+          if (seekablePreflight.requiredBlockHeaderCount !== undefined) {
+            merged.requiredBlockHeaderCount = seekablePreflight.requiredBlockHeaderCount;
+          }
+          if (seekablePreflight.blockHeaderLimit !== undefined) {
+            merged.blockHeaderLimit = seekablePreflight.blockHeaderLimit;
+          }
+        }
+        return merged;
+      }
+      return seekablePreflight;
+    })();
+    enforceResourceLimits(preflight, resolved.limits, safetyProfile);
+    const decompressed = await decompressToBytes(data, 'xz', options);
+    if (format === 'tar.xz' || detectFormat(decompressed) === 'tar') {
+      if (format !== 'tar.xz') {
+        notes.push('TAR layer detected inside xz payload');
+      }
+      const tarOptions: TarReaderOptions = {
+        ...(options?.safetyProfile !== undefined ? { safetyProfile: options.safetyProfile } : {}),
+        ...(options?.limits !== undefined ? { limits: options.limits } : {})
+      };
+      const tarReader = await TarReader.fromUint8Array(decompressed, tarOptions);
+      return {
+        reader: new TarArchiveReader(
+          tarReader,
+          resolved,
+          'tar.xz',
+          preflight
+        ),
+        format: 'tar.xz',
+        notes
+      };
+    }
+    const name = inferXzEntryName(options?.filename);
+    return {
+      reader: new CompressedArchiveReader(decompressed, 'xz', name, preflight, resolved),
+      format: 'xz',
+      notes
+    };
+  }
+
+  throw new ArchiveError('ARCHIVE_UNSUPPORTED_FORMAT', `Unsupported format: ${format}`);
+}
+
+async function resolveInput(input: ArchiveInput, options?: ArchiveOpenOptions): Promise<Uint8Array> {
+  if (input instanceof Uint8Array) return input;
+  if (input instanceof ArrayBuffer) return new Uint8Array(input);
+  const maxBytes = resolveInputMaxBytes(options);
+  if (isBlobInput(input)) {
+    return readBlobBytes(input, {
+      ...(options?.signal ? { signal: options.signal } : {}),
+      ...(maxBytes !== undefined ? { maxBytes } : {})
+    });
+  }
+  const readOptions: { signal?: AbortSignal; maxBytes?: bigint | number } = {};
+  if (options?.signal) readOptions.signal = options.signal;
+  if (maxBytes !== undefined) readOptions.maxBytes = maxBytes;
+  return readAllBytes(input, readOptions);
+}
+
+function resolveInputMaxBytes(options?: ArchiveOpenOptions): bigint | number | undefined {
+  if (options?.limits?.maxInputBytes !== undefined) {
+    return options.limits.maxInputBytes;
+  }
+  if (options?.limits?.maxTotalDecompressedBytes !== undefined) {
+    return options.limits.maxTotalDecompressedBytes;
+  }
+  if (options?.limits?.maxTotalUncompressedBytes !== undefined) {
+    return options.limits.maxTotalUncompressedBytes;
+  }
+  return undefined;
+}
+
+async function readBlobBytes(
+  input: Blob,
+  options?: { signal?: AbortSignal; maxBytes?: bigint | number }
+): Promise<Uint8Array> {
+  throwIfAborted(options?.signal);
+  if (options?.maxBytes !== undefined && BigInt(input.size) > toBigInt(options.maxBytes)) {
+    throw new RangeError('Stream exceeds maximum allowed size');
+  }
+  const buffer = await input.arrayBuffer();
+  throwIfAborted(options?.signal);
+  return new Uint8Array(buffer);
+}
+
+type ResourceLimitIssue = {
+  issue: ArchiveAuditReport['issues'][number];
+  context: Record<string, string>;
+};
+
+function resolveBzip2BlockLimit(limits?: ArchiveLimits): number {
+  const raw = limits?.maxBzip2BlockSize;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.max(1, Math.min(9, Math.floor(raw)));
+  }
+  return DEFAULT_RESOURCE_LIMITS.maxBzip2BlockSize;
+}
+
+// resolveXzIndexLimits and resolveXzDictionaryLimit live in src/archive/xzPreflight.ts
+
+function resolveResourceLimitIssue(
+  preflight: ArchivePreflightResourceInfo | undefined,
+  limits?: ArchiveLimits,
+  safetyProfile?: SafetyProfile
+): ResourceLimitIssue | null {
+  if (!preflight) return null;
+  if (preflight.algorithm === 'bzip2' && preflight.requiredBlockSize !== undefined) {
+    const limit = resolveBzip2BlockLimit(limits);
+    if (preflight.requiredBlockSize > limit) {
+      const context = {
+        algorithm: 'bzip2',
+        requiredBlockSize: String(preflight.requiredBlockSize),
+        limitBlockSize: String(limit)
+      };
+      return {
+        issue: {
+          code: 'COMPRESSION_RESOURCE_LIMIT',
+          severity: 'error',
+          message: `BZip2 block size ${preflight.requiredBlockSize} exceeds limit`,
+          details: context
+        },
+        context
+      };
+    }
+    return null;
+  }
+  if (preflight.algorithm === 'xz') {
+    const indexLimits = resolveXzIndexLimits(limits, safetyProfile);
+    if (
+      preflight.requiredIndexRecords !== undefined &&
+      preflight.requiredIndexRecords > indexLimits.maxIndexRecords
+    ) {
+      const context = {
+        algorithm: 'xz',
+        requiredIndexRecords: String(preflight.requiredIndexRecords),
+        limitIndexRecords: String(indexLimits.maxIndexRecords)
+      };
+      return {
+        issue: {
+          code: 'COMPRESSION_RESOURCE_LIMIT',
+          severity: 'error',
+          message: `XZ index record count ${preflight.requiredIndexRecords} exceeds limit`,
+          details: context
+        },
+        context
+      };
+    }
+    if (preflight.requiredIndexBytes !== undefined && preflight.requiredIndexBytes > indexLimits.maxIndexBytes) {
+      const context = {
+        algorithm: 'xz',
+        requiredIndexBytes: String(preflight.requiredIndexBytes),
+        limitIndexBytes: String(indexLimits.maxIndexBytes)
+      };
+      return {
+        issue: {
+          code: 'COMPRESSION_RESOURCE_LIMIT',
+          severity: 'error',
+          message: `XZ index size ${preflight.requiredIndexBytes} exceeds limit`,
+          details: context
+        },
+        context
+      };
+    }
+    if (preflight.requiredDictionaryBytes !== undefined) {
+      const limit = resolveXzDictionaryLimit(limits, safetyProfile);
+      if (BigInt(preflight.requiredDictionaryBytes) > limit) {
+        const context = {
+          algorithm: 'xz',
+          requiredDictionaryBytes: String(preflight.requiredDictionaryBytes),
+          limitDictionaryBytes: limit.toString()
+        };
+        return {
+          issue: {
+            code: 'COMPRESSION_RESOURCE_LIMIT',
+            severity: 'error',
+            message: `XZ dictionary size ${preflight.requiredDictionaryBytes} exceeds limit`,
+            details: context
+          },
+          context
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function enforceResourceLimits(
+  preflight: ArchivePreflightResourceInfo | undefined,
+  limits?: ArchiveLimits,
+  safetyProfile?: SafetyProfile
+): void {
+  const violation = resolveResourceLimitIssue(preflight, limits, safetyProfile);
+  if (!violation || !preflight) return;
+  throw new CompressionError('COMPRESSION_RESOURCE_LIMIT', violation.issue.message, {
+    algorithm: preflight.algorithm,
+    context: violation.context
+  });
+}
+
+function appendResourceLimitIssue(
+  report: ArchiveAuditReport,
+  preflight: ArchivePreflightResourceInfo | undefined,
+  limits?: ArchiveLimits,
+  safetyProfile?: SafetyProfile
+): ArchiveAuditReport {
+  const violation = resolveResourceLimitIssue(preflight, limits, safetyProfile);
+  if (!violation) return report;
+  report.issues.push(violation.issue);
+  report.summary.errorCount += 1;
+  report.isSafe = false;
+  return report;
+}
+
+function appendResourcePreflightIssue(
+  report: ArchiveAuditReport,
+  preflight: ArchivePreflightResourceInfo | undefined,
+  safetyProfile: SafetyProfile
+): ArchiveAuditReport {
+  if (!preflight || preflight.isComplete !== false) return report;
+  const context: Record<string, string> = { algorithm: preflight.algorithm };
+  let severity: ArchiveIssueSeverity = 'warning';
+  let message = 'Resource preflight is incomplete';
+  if (preflight.algorithm === 'bzip2') {
+    message = 'Resource preflight does not scan concatenated bzip2 members';
+  } else if (preflight.algorithm === 'xz') {
+    severity = 'info';
+    message = 'Resource preflight did not scan all XZ block headers';
+    if (preflight.requiredBlockHeaderCount !== undefined) {
+      context['requiredBlockHeaders'] = String(preflight.requiredBlockHeaderCount);
+    }
+    if (preflight.blockHeaderLimit !== undefined) {
+      context['limitBlockHeaders'] = String(preflight.blockHeaderLimit);
+    }
+  }
+  report.issues.push({
+    code: 'COMPRESSION_RESOURCE_PREFLIGHT_INCOMPLETE',
+    severity,
+    message,
+    details: context
+  });
+  if (severity === 'warning') {
+    report.summary.warningCount += 1;
+    if (safetyProfile === 'untrusted') report.isSafe = false;
+  }
+  return report;
+}
+
+function detectFormat(data: Uint8Array): ArchiveFormat | undefined {
+  if (data.length >= 2 && data[0] === 0x1f && data[1] === 0x8b) {
+    return 'gz';
+  }
+  if (data.length >= 4 && data[0] === 0x42 && data[1] === 0x5a && data[2] === 0x68) {
+    const level = data[3] ?? 0;
+    if (level >= 0x31 && level <= 0x39) return 'bz2';
+  }
+  if (data.length >= 4 && isZstdStream(data)) {
+    return 'zst';
+  }
+  if (data.length >= 6 && isXzStream(data)) {
+    return 'xz';
+  }
+  if (data.length >= 4 && data[0] === 0x50 && data[1] === 0x4b) {
+    const sig = ((data[2] ?? 0) << 8) | (data[3] ?? 0);
+    if (sig === 0x0304 || sig === 0x0506 || sig === 0x0708) {
+      return 'zip';
+    }
+  }
+  if (data.length >= 512 && isTarHeader(data.subarray(0, 512))) {
+    return 'tar';
+  }
+  return undefined;
+}
+
+function formatFromFilename(filename?: string): ArchiveFormat | undefined {
+  if (!filename) return undefined;
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) return 'tgz';
+  if (lower.endsWith('.tar.bz2') || lower.endsWith('.tbz2') || lower.endsWith('.tbz')) return 'tar.bz2';
+  if (lower.endsWith('.tar.zst') || lower.endsWith('.tzst')) return 'tar.zst';
+  if (lower.endsWith('.tar.br') || lower.endsWith('.tbr')) return 'tar.br';
+  if (lower.endsWith('.tar.xz') || lower.endsWith('.txz')) return 'tar.xz';
+  if (lower.endsWith('.tar')) return 'tar';
+  if (lower.endsWith('.zip')) return 'zip';
+  if (lower.endsWith('.gz')) return 'gz';
+  if (lower.endsWith('.bz2')) return 'bz2';
+  if (lower.endsWith('.bz')) return 'bz2';
+  if (lower.endsWith('.zst')) return 'zst';
+  if (lower.endsWith('.br')) return 'br';
+  if (lower.endsWith('.xz')) return 'xz';
+  return undefined;
+}
+
+function sanitizeSingleFileName(name?: string): string | undefined {
+  if (!name) return undefined;
+  if (name.includes('\u0000')) return undefined;
+  const base = name.split(/[\\/]/).pop() ?? name;
+  const trimmed = base.trim();
+  if (!trimmed || trimmed === '.' || trimmed === '..') return undefined;
+  return trimmed;
+}
+
+function inferGzipEntryName(header: GzipHeader, filename?: string): string {
+  const headerName = sanitizeSingleFileName(header.name);
+  if (headerName) return headerName;
+  const base = sanitizeSingleFileName(filename);
+  if (!base) return 'data';
+  const lower = base.toLowerCase();
+  if (lower.endsWith('.tar.gz')) {
+    const stem = base.slice(0, -7);
+    return stem ? `${stem}.tar` : 'data';
+  }
+  if (lower.endsWith('.tgz')) {
+    const stem = base.slice(0, -4);
+    return stem ? `${stem}.tar` : 'data';
+  }
+  if (lower.endsWith('.gz')) {
+    const stem = base.slice(0, -3);
+    return stem || 'data';
+  }
+  return 'data';
+}
+
+function inferBrotliEntryName(filename?: string): string {
+  const base = sanitizeSingleFileName(filename);
+  if (!base) return 'data';
+  const lower = base.toLowerCase();
+  if (lower.endsWith('.tar.br')) {
+    const stem = base.slice(0, -7);
+    return stem ? `${stem}.tar` : 'data';
+  }
+  if (lower.endsWith('.tbr')) {
+    const stem = base.slice(0, -4);
+    return stem ? `${stem}.tar` : 'data';
+  }
+  if (lower.endsWith('.br')) {
+    const stem = base.slice(0, -3);
+    return stem || 'data';
+  }
+  return 'data';
+}
+
+function inferZstdEntryName(filename?: string): string {
+  const base = sanitizeSingleFileName(filename);
+  if (!base) return 'data';
+  const lower = base.toLowerCase();
+  if (lower.endsWith('.tar.zst')) {
+    const stem = base.slice(0, -8);
+    return stem ? `${stem}.tar` : 'data';
+  }
+  if (lower.endsWith('.tzst')) {
+    const stem = base.slice(0, -5);
+    return stem ? `${stem}.tar` : 'data';
+  }
+  if (lower.endsWith('.zst')) {
+    const stem = base.slice(0, -4);
+    return stem || 'data';
+  }
+  return 'data';
+}
+
+function inferBzip2EntryName(filename?: string): string {
+  const base = sanitizeSingleFileName(filename);
+  if (!base) return 'data';
+  const lower = base.toLowerCase();
+  if (lower.endsWith('.tar.bz2')) {
+    const stem = base.slice(0, -8);
+    return stem ? `${stem}.tar` : 'data';
+  }
+  if (lower.endsWith('.tbz2')) {
+    const stem = base.slice(0, -5);
+    return stem ? `${stem}.tar` : 'data';
+  }
+  if (lower.endsWith('.tbz')) {
+    const stem = base.slice(0, -4);
+    return stem ? `${stem}.tar` : 'data';
+  }
+  if (lower.endsWith('.bz2')) {
+    const stem = base.slice(0, -4);
+    return stem || 'data';
+  }
+  if (lower.endsWith('.bz')) {
+    const stem = base.slice(0, -3);
+    return stem || 'data';
+  }
+  return 'data';
+}
+
+function inferXzEntryName(filename?: string): string {
+  const base = sanitizeSingleFileName(filename);
+  if (!base) return 'data';
+  const lower = base.toLowerCase();
+  if (lower.endsWith('.tar.xz')) {
+    const stem = base.slice(0, -7);
+    return stem ? `${stem}.tar` : 'data';
+  }
+  if (lower.endsWith('.txz')) {
+    const stem = base.slice(0, -4);
+    return stem ? `${stem}.tar` : 'data';
+  }
+  if (lower.endsWith('.xz')) {
+    const stem = base.slice(0, -3);
+    return stem || 'data';
+  }
+  return 'data';
+}
+
+function resolveInputKind(input: ArchiveInput, hint?: ArchiveInputKind): ArchiveInputKind {
+  if (hint) return hint;
+  if (input instanceof Uint8Array || input instanceof ArrayBuffer) return 'bytes';
+  if (isBlobInput(input)) return 'blob';
+  return 'stream';
+}
+
+function isBlobInput(input: unknown): input is Blob {
+  return typeof Blob !== 'undefined' && input instanceof Blob;
+}
+
+function toBigInt(value: bigint | number): bigint {
+  return typeof value === 'bigint' ? value : BigInt(value);
+}
+
+function buildDetectionReport(
+  inputKind: ArchiveInputKind,
+  format: ArchiveFormat,
+  confidence: ArchiveDetectionReport['confidence'],
+  notes: string[]
+): ArchiveDetectionReport {
+  const detected: ArchiveDetectionReport['detected'] = { layers: [] };
+  switch (format) {
+    case 'zip':
+      detected.container = 'zip';
+      detected.compression = 'none';
+      detected.layers = ['zip'];
+      break;
+    case 'tar':
+      detected.container = 'tar';
+      detected.compression = 'none';
+      detected.layers = ['tar'];
+      break;
+    case 'gz':
+      detected.compression = 'gzip';
+      detected.layers = ['gzip'];
+      break;
+    case 'tgz':
+    case 'tar.gz':
+      detected.container = 'tar';
+      detected.compression = 'gzip';
+      detected.layers = ['gzip', 'tar'];
+      break;
+    case 'zst':
+      detected.compression = 'zstd';
+      detected.layers = ['zstd'];
+      break;
+    case 'br':
+      detected.compression = 'brotli';
+      detected.layers = ['brotli'];
+      break;
+    case 'tar.zst':
+      detected.container = 'tar';
+      detected.compression = 'zstd';
+      detected.layers = ['zstd', 'tar'];
+      break;
+    case 'tar.br':
+      detected.container = 'tar';
+      detected.compression = 'brotli';
+      detected.layers = ['brotli', 'tar'];
+      break;
+    case 'bz2':
+      detected.compression = 'bzip2';
+      detected.layers = ['bzip2'];
+      break;
+    case 'tar.bz2':
+      detected.container = 'tar';
+      detected.compression = 'bzip2';
+      detected.layers = ['bzip2', 'tar'];
+      break;
+    case 'xz':
+      detected.compression = 'xz';
+      detected.layers = ['xz'];
+      break;
+    case 'tar.xz':
+      detected.container = 'tar';
+      detected.compression = 'xz';
+      detected.layers = ['xz', 'tar'];
+      break;
+    default:
+      detected.layers = [];
+  }
+  return {
+    inputKind,
+    detected,
+    confidence,
+    notes
+  };
+}
+
+function isTarHeader(block: Uint8Array): boolean {
+  const checksumStored = parseOctal(block.subarray(148, 156));
+  const checksumActual = computeChecksum(block);
+  if (checksumStored !== undefined && checksumStored !== checksumActual) return false;
+  const magic = readString(block, 257, 6);
+  return magic === 'ustar' || magic === 'ustar\0' || magic === '';
+}
+
+function readString(buffer: Uint8Array, start: number, length: number): string {
+  let end = start;
+  for (; end < start + length; end += 1) {
+    if (buffer[end] === 0) break;
+  }
+  return new TextDecoder('utf-8').decode(buffer.subarray(start, end)).trim();
+}
+
+function parseOctal(buffer: Uint8Array): number | undefined {
+  const text = decodeNullTerminatedUtf8(buffer).trim();
+  if (!text) return undefined;
+  const value = parseInt(text, 8);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+function computeChecksum(header: Uint8Array): number {
+  let sum = 0;
+  for (let i = 0; i < header.length; i += 1) {
+    if (i >= 148 && i < 156) sum += 0x20;
+    else sum += header[i]!;
+  }
+  return sum;
+}
+
+async function gunzipToBytes(data: Uint8Array, options?: ArchiveOpenOptions): Promise<Uint8Array> {
+  return decompressToBytes(data, 'gzip', options);
+}
+
+async function decompressToBytes(
+  data: Uint8Array,
+  algorithm: CompressionAlgorithm,
+  options?: ArchiveOpenOptions
+): Promise<Uint8Array> {
+  const settings = resolveArchiveReaderSettings(options);
+  const limits = settings.limits;
+  const transform = createDecompressor({
+    algorithm,
+    ...(options?.signal ? { signal: options.signal } : {}),
+    maxOutputBytes: limits.maxTotalDecompressedBytes,
+    maxCompressionRatio: limits.maxCompressionRatio,
+    maxDictionaryBytes: limits.maxXzDictionaryBytes,
+    maxBufferedInputBytes: limits.maxXzBufferedBytes,
+    limits: {
+      maxXzIndexRecords: limits.maxXzIndexRecords,
+      maxXzIndexBytes: limits.maxXzIndexBytes,
+      maxBzip2BlockSize: limits.maxBzip2BlockSize
+    },
+    safetyProfile: settings.safetyProfile
+  });
+  const stream = readableFromBytes(data).pipeThrough(transform);
+  const readOptions: { signal?: AbortSignal; maxBytes: bigint | number } = {
+    maxBytes: limits.maxTotalDecompressedBytes,
+    ...(options?.signal ? { signal: options.signal } : {})
+  };
+  try {
+    return await readAllBytes(stream, readOptions);
+  } catch (err) {
+    if (err instanceof CompressionError) throw err;
+    if (err instanceof RangeError) throw err;
+    if (err && typeof err === 'object' && (err as { name?: string }).name === 'AbortError') throw err;
+    throw new CompressionError('COMPRESSION_BAD_DATA', `Invalid or corrupt ${algorithm} data`, {
+      algorithm,
+      cause: err
+    });
+  }
+}
+
+type GzipHeader = { name?: string; mtime?: Date };
+
+function parseGzipHeader(data: Uint8Array): GzipHeader {
+  if (data.length < 10) {
+    throw new CompressionError('COMPRESSION_GZIP_BAD_HEADER', 'Gzip header truncated', {
+      algorithm: 'gzip'
+    });
+  }
+  if (data[0] !== 0x1f || data[1] !== 0x8b) {
+    throw new CompressionError('COMPRESSION_GZIP_BAD_HEADER', 'Invalid gzip magic bytes', {
+      algorithm: 'gzip'
+    });
+  }
+  if (data[2] !== 0x08) {
+    throw new CompressionError('COMPRESSION_GZIP_BAD_HEADER', 'Unsupported gzip compression method', {
+      algorithm: 'gzip',
+      context: { method: String(data[2]) }
+    });
+  }
+  const flags = data[3]!;
+  if ((flags & 0xe0) !== 0) {
+    throw new CompressionError('COMPRESSION_GZIP_BAD_HEADER', 'Reserved gzip flags are set', {
+      algorithm: 'gzip',
+      context: { flags: `0x${flags.toString(16).padStart(2, '0')}` }
+    });
+  }
+  const mtime = readUint32LE(data, 4);
+  let offset = 10;
+  if (flags & 0x04) {
+    if (offset + 2 > data.length) {
+      throw new CompressionError('COMPRESSION_GZIP_BAD_HEADER', 'Gzip header truncated', {
+        algorithm: 'gzip'
+      });
+    }
+    const xlen = data[offset]! | (data[offset + 1]! << 8);
+    if (offset + 2 + xlen > data.length) {
+      throw new CompressionError('COMPRESSION_GZIP_BAD_HEADER', 'Gzip header truncated', {
+        algorithm: 'gzip'
+      });
+    }
+    offset += 2 + xlen;
+  }
+  let name: string | undefined;
+  if (flags & 0x08) {
+    const start = offset;
+    while (offset < data.length && data[offset] !== 0) offset += 1;
+    if (offset >= data.length) {
+      throw new CompressionError('COMPRESSION_GZIP_BAD_HEADER', 'Gzip header truncated', {
+        algorithm: 'gzip'
+      });
+    }
+    name = decodeLatin1(data.subarray(start, offset));
+    offset += 1;
+  }
+  if (flags & 0x10) {
+    while (offset < data.length && data[offset] !== 0) offset += 1;
+    if (offset >= data.length) {
+      throw new CompressionError('COMPRESSION_GZIP_BAD_HEADER', 'Gzip header truncated', {
+        algorithm: 'gzip'
+      });
+    }
+    offset += 1;
+  }
+  if (flags & 0x02) {
+    if (offset + 2 > data.length) {
+      throw new CompressionError('COMPRESSION_GZIP_BAD_HEADER', 'Gzip header truncated', {
+        algorithm: 'gzip'
+      });
+    }
+    const stored = data[offset]! | (data[offset + 1]! << 8);
+    const computed = (crc32(data.subarray(0, offset)) ^ 0xffffffff) & 0xffff;
+    if (stored !== computed) {
+      throw new CompressionError('COMPRESSION_GZIP_BAD_HEADER', 'Gzip header CRC mismatch', {
+        algorithm: 'gzip',
+        context: { stored: String(stored), expected: String(computed) }
+      });
+    }
+    offset += 2;
+  }
+  const header: GzipHeader = {};
+  if (name !== undefined) header.name = name;
+  if (mtime) header.mtime = new Date(mtime * 1000);
+  return header;
+}
+
+function decodeLatin1(bytes: Uint8Array): string {
+  const characters = new Array<string>(bytes.length);
+  for (let i = 0; i < bytes.length; i += 1) {
+    characters[i] = String.fromCharCode(bytes[i]!);
+  }
+  return characters.join('');
+}
+
+function readUint32LE(data: Uint8Array, offset: number): number {
+  return (data[offset]! | (data[offset + 1]! << 8) | (data[offset + 2]! << 16) | (data[offset + 3]! << 24)) >>> 0;
+}
+
+class ZipArchiveReader implements ArchiveReader {
+  format: ArchiveFormat = 'zip';
+  detection?: ArchiveDetectionReport;
+  constructor(private readonly reader: ZipReader, private readonly openOptions?: ZipReaderOpenOptions) {}
+
+  async *entries(): AsyncGenerator<ArchiveEntry> {
+    for await (const entry of this.reader.iterEntries()) {
+      yield {
+        format: 'zip',
+        name: entry.name,
+        size: entry.uncompressedSize,
+        isDirectory: entry.isDirectory,
+        isSymlink: entry.isSymlink,
+        mtime: entry.mtime,
+        open: () => this.reader.open(entry, this.openOptions)
+      };
+    }
+  }
+
+  async audit(options?: ArchiveAuditOptions): Promise<ArchiveAuditReport> {
+    const zipOptions: ZipAuditOptions = {
+      ...(options?.limits !== undefined ? { limits: options.limits } : {}),
+      ...(options?.signal ? { signal: options.signal } : {})
+    };
+    const report = await this.reader.audit(zipOptions);
+    const archiveReport: ArchiveAuditReport = {
+      isSafe: report.isSafe,
+      summary: {
+        entryCount: report.summary.entryCount,
+        warningCount: report.summary.warningCount,
+        errorCount: report.summary.errorCount,
+        ...(report.summary.trailingByteCount !== undefined
+          ? { totalByteCount: report.summary.trailingByteCount }
+          : {})
+      },
+      issues: report.issues
+    };
+    return archiveReport;
+  }
+
+  async close(): Promise<void> {
+    await this.reader.close();
+  }
+
+  async assertSafe(options?: ArchiveAuditOptions): Promise<void> {
+    const auditOptions: ZipAuditOptions = {
+      ...(options?.limits !== undefined ? { limits: options.limits } : {}),
+      ...(options?.signal ? { signal: options.signal } : {})
+    };
+    await this.reader.assertSafe(auditOptions);
+  }
+
+  async normalizeToWritable(
+    writable: WritableStream<Uint8Array>,
+    options?: ArchiveNormalizeOptions
+  ): Promise<ArchiveNormalizeReport> {
+    const normalizeOptions = {
+      ...(options?.isDeterministic !== undefined ? { isDeterministic: options.isDeterministic } : {}),
+      ...(options?.signal ? { signal: options.signal } : {})
+    };
+    const report = await this.reader.normalizeToWritable(writable, normalizeOptions);
+    const archiveReport: ArchiveNormalizeReport = {
+      isSuccessful: report.isSuccessful,
+      summary: {
+        entryCount: report.summary.entryCount,
+        outputEntryCount: report.summary.outputEntryCount,
+        droppedEntryCount: report.summary.droppedEntryCount,
+        renamedEntryCount: report.summary.renamedEntryCount,
+        warningCount: report.summary.warningCount,
+        errorCount: report.summary.errorCount
+      },
+      issues: report.issues
+    };
+    return archiveReport;
+  }
+}
+
+class TarArchiveReader implements ArchiveReader {
+  detection?: ArchiveDetectionReport;
+  constructor(
+    private readonly reader: TarReader,
+    private readonly settings: ArchiveReaderSettings,
+    public format: ArchiveFormat = 'tar',
+    private readonly preflight?: ArchivePreflightResourceInfo
+  ) {}
+
+  async *entries(): AsyncGenerator<ArchiveEntry> {
+    for await (const entry of this.reader.iterEntries()) {
+      const archiveEntry: ArchiveEntry = {
+        format: this.format,
+        name: entry.name,
+        size: entry.size,
+        isDirectory: entry.isDirectory,
+        isSymlink: entry.isSymlink,
+        open: () => this.reader.open(entry)
+      };
+      if (entry.mtime) archiveEntry.mtime = entry.mtime;
+      if (entry.mode !== undefined) archiveEntry.mode = entry.mode;
+      if (entry.uid !== undefined) archiveEntry.uid = entry.uid;
+      if (entry.gid !== undefined) archiveEntry.gid = entry.gid;
+      if (entry.linkName !== undefined) archiveEntry.linkName = entry.linkName;
+      yield archiveEntry;
+    }
+  }
+
+  async audit(options?: ArchiveAuditOptions): Promise<ArchiveAuditReport> {
+    const limits = normalizeArchiveLimits(options?.limits, this.settings.limits);
+    const tarOptions: TarAuditOptions = {
+      limits,
+      ...(options?.signal ? { signal: options.signal } : {})
+    };
+    const report = await this.reader.audit(tarOptions);
+    appendResourcePreflightIssue(report, this.preflight, this.settings.safetyProfile);
+    return appendResourceLimitIssue(report, this.preflight, limits, this.settings.safetyProfile);
+  }
+
+  async assertSafe(options?: ArchiveAuditOptions): Promise<void> {
+    const report = await this.audit(options);
+    if (!report.isSafe) {
+      throw new ArchiveError('ARCHIVE_AUDIT_FAILED', 'TAR audit failed');
+    }
+  }
+
+  close(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  async normalizeToWritable(
+    writable: WritableStream<Uint8Array>,
+    options?: ArchiveNormalizeOptions
+  ): Promise<ArchiveNormalizeReport> {
+    const limits = normalizeArchiveLimits(options?.limits, this.settings.limits);
+    enforceResourceLimits(this.preflight, limits, this.settings.safetyProfile);
+    const tarOptions: TarNormalizeOptions = {
+      ...(options?.isDeterministic !== undefined ? { isDeterministic: options.isDeterministic } : {}),
+      ...(options?.signal ? { signal: options.signal } : {}),
+      ...(options?.limits !== undefined ? { limits: options.limits } : {})
+    };
+    return this.reader.normalizeToWritable(writable, tarOptions);
+  }
+}
+
+class GzipArchiveReader implements ArchiveReader {
+  format: ArchiveFormat = 'gz';
+  detection?: ArchiveDetectionReport;
+  private readonly entry: ArchiveEntry;
+
+  constructor(
+    private readonly data: Uint8Array,
+    header: GzipHeader,
+    name: string,
+    private readonly settings: ArchiveReaderSettings
+  ) {
+    const entry: ArchiveEntry = {
+      format: 'gz',
+      name,
+      size: BigInt(data.length),
+      isDirectory: false,
+      isSymlink: false,
+      open: async () => readableFromBytes(this.data)
+    };
+    if (header.mtime) entry.mtime = header.mtime;
+    this.entry = entry;
+  }
+
+  async *entries(): AsyncGenerator<ArchiveEntry> {
+    yield this.entry;
+  }
+
+  async audit(options?: ArchiveAuditOptions): Promise<ArchiveAuditReport> {
+    const limits = normalizeArchiveLimits(options?.limits, this.settings.limits);
+    const issues: ArchiveAuditReport['issues'] = [];
+    const summary: ArchiveAuditReport['summary'] = {
+      entryCount: 1,
+      warningCount: 0,
+      errorCount: 0
+    };
+    const totalBytes = this.entry.size > BigInt(Number.MAX_SAFE_INTEGER) ? undefined : Number(this.entry.size);
+    if (totalBytes !== undefined) summary.totalByteCount = totalBytes;
+    const maxTotal = limits.maxTotalDecompressedBytes;
+    if (maxTotal !== undefined && this.entry.size > BigInt(maxTotal)) {
+      issues.push({
+        code: 'GZIP_LIMIT_EXCEEDED',
+        severity: 'error',
+        message: 'Uncompressed size exceeds limit',
+        entryName: this.entry.name
+      });
+      summary.errorCount += 1;
+    }
+    const pathIssues = entryPathIssues(this.entry.name);
+    for (const issue of pathIssues) {
+      issues.push(issue);
+      if (issue.severity === 'warning') summary.warningCount += 1;
+      if (issue.severity === 'error') summary.errorCount += 1;
+    }
+    return {
+      isSafe:
+        summary.errorCount === 0 &&
+        (this.settings.safetyProfile !== 'untrusted' || summary.warningCount === 0),
+      summary,
+      issues
+    };
+  }
+
+  async assertSafe(options?: ArchiveAuditOptions): Promise<void> {
+    const report = await this.audit(options);
+    if (!report.isSafe) {
+      throw new ArchiveError('ARCHIVE_AUDIT_FAILED', 'GZIP audit failed');
+    }
+  }
+
+  close(): Promise<void> {
+    return Promise.resolve();
+  }
+}
+
+class CompressedArchiveReader implements ArchiveReader {
+  format: ArchiveFormat;
+  detection?: ArchiveDetectionReport;
+  private readonly entry: ArchiveEntry;
+  private readonly algorithm: 'zstd' | 'brotli' | 'bzip2' | 'xz';
+  private readonly preflight: ArchivePreflightResourceInfo | undefined;
+
+  constructor(
+    private readonly data: Uint8Array,
+    algorithm: 'zstd' | 'brotli' | 'bzip2' | 'xz',
+    name = 'data',
+    preflight: ArchivePreflightResourceInfo | undefined,
+    private readonly settings: ArchiveReaderSettings
+  ) {
+    this.algorithm = algorithm;
+    this.format = algorithm === 'zstd' ? 'zst' : algorithm === 'brotli' ? 'br' : algorithm === 'xz' ? 'xz' : 'bz2';
+    this.preflight = preflight;
+    this.entry = {
+      format: this.format,
+      name,
+      size: BigInt(data.length),
+      isDirectory: false,
+      isSymlink: false,
+      open: async () => readableFromBytes(this.data)
+    };
+  }
+
+  async *entries(): AsyncGenerator<ArchiveEntry> {
+    yield this.entry;
+  }
+
+  async audit(options?: ArchiveAuditOptions): Promise<ArchiveAuditReport> {
+    const limits = normalizeArchiveLimits(options?.limits, this.settings.limits);
+    const issues: ArchiveAuditReport['issues'] = [];
+    const summary: ArchiveAuditReport['summary'] = {
+      entryCount: 1,
+      warningCount: 0,
+      errorCount: 0
+    };
+    const totalBytes = this.entry.size > BigInt(Number.MAX_SAFE_INTEGER) ? undefined : Number(this.entry.size);
+    if (totalBytes !== undefined) summary.totalByteCount = totalBytes;
+    const maxTotal = limits.maxTotalDecompressedBytes;
+    if (maxTotal !== undefined && this.entry.size > BigInt(maxTotal)) {
+      const code =
+        this.algorithm === 'zstd'
+          ? 'ZSTD_LIMIT_EXCEEDED'
+          : this.algorithm === 'brotli'
+            ? 'BROTLI_LIMIT_EXCEEDED'
+            : this.algorithm === 'xz'
+              ? 'XZ_LIMIT_EXCEEDED'
+              : 'BZIP2_LIMIT_EXCEEDED';
+      issues.push({
+        code,
+        severity: 'error',
+        message: 'Uncompressed size exceeds limit',
+        entryName: this.entry.name
+      });
+      summary.errorCount += 1;
+    }
+
+    const pathIssues = entryPathIssues(this.entry.name);
+    for (const issue of pathIssues) {
+      issues.push(issue);
+      if (issue.severity === 'warning') summary.warningCount += 1;
+      if (issue.severity === 'error') summary.errorCount += 1;
+    }
+
+    const report: ArchiveAuditReport = {
+      isSafe:
+        summary.errorCount === 0 &&
+        (this.settings.safetyProfile !== 'untrusted' || summary.warningCount === 0),
+      summary,
+      issues
+    };
+    appendResourcePreflightIssue(report, this.preflight, this.settings.safetyProfile);
+    return appendResourceLimitIssue(report, this.preflight, limits, this.settings.safetyProfile);
+  }
+
+  async assertSafe(options?: ArchiveAuditOptions): Promise<void> {
+    const report = await this.audit(options);
+    if (!report.isSafe) {
+      throw new ArchiveError('ARCHIVE_AUDIT_FAILED', 'Compressed audit failed');
+    }
+  }
+
+  close(): Promise<void> {
+    return Promise.resolve();
+  }
+}
+
+function entryPathIssues(entryName: string): ArchiveAuditReport['issues'] {
+  const issues: ArchiveAuditReport['issues'] = [];
+  if (entryName.includes('\u0000')) {
+    issues.push({
+      code: 'ARCHIVE_PATH_TRAVERSAL',
+      severity: 'error',
+      message: 'Entry name contains NUL byte',
+      entryName
+    });
+    return issues;
+  }
+  const normalized = entryName.replace(/\\/g, '/');
+  if (normalized.startsWith('/') || /^[a-zA-Z]:/.test(normalized)) {
+    issues.push({
+      code: 'ARCHIVE_PATH_TRAVERSAL',
+      severity: 'error',
+      message: 'Absolute paths are not allowed',
+      entryName
+    });
+  }
+  const parts = normalized.split('/').filter((part) => part.length > 0);
+  if (parts.some((part) => part === '..')) {
+    issues.push({
+      code: 'ARCHIVE_PATH_TRAVERSAL',
+      severity: 'error',
+      message: 'Path traversal detected',
+      entryName
+    });
+  }
+  return issues;
+}

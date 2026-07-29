@@ -20,24 +20,28 @@ Equivalent API pattern:
 import { openArchive } from "@ismail-elkorchi/bytefold";
 
 const reader = await openArchive(bytes, { safetyProfile: "strict" });
-const writable = new WritableStream<Uint8Array>({
-  write(chunk) {
-    // store normalized bytes
-  },
-});
-if (!reader.normalizeToWritable) {
-  throw new Error("normalizeToWritable is unavailable for this format");
+try {
+  const writable = new WritableStream<Uint8Array>({
+    write(chunk) {
+      // store normalized bytes
+    },
+  });
+  if (!reader.normalizeToWritable) {
+    throw new Error("normalizeToWritable is unavailable for this format");
+  }
+
+  const report = await reader.normalizeToWritable(writable, {
+    isDeterministic: true,
+  });
+
+  console.log(JSON.stringify({
+    isSuccessful: report.isSuccessful,
+    warningCount: report.summary.warningCount,
+    errorCount: report.summary.errorCount,
+  }, null, 2));
+} finally {
+  await reader.close();
 }
-
-const report = await reader.normalizeToWritable(writable, {
-  isDeterministic: true,
-});
-
-console.log(JSON.stringify({
-  isSuccessful: report.isSuccessful,
-  warningCount: report.summary.warningCount,
-  errorCount: report.summary.errorCount,
-}, null, 2));
 ```
 
 ## Expected output or shape

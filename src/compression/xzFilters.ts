@@ -1,5 +1,6 @@
 import { readUint32LE, writeUint32LE } from '../binary.js';
 import { CompressionError } from '../compress/errors.js';
+import { decodeLzma2DictionarySize } from './xzFormat.js';
 
 export type ByteSink = {
   writeByte(value: number): void;
@@ -188,7 +189,11 @@ export function validateFilterChain(filters: FilterSpec[]): { lzma2Props: number
       if (filter.props.length !== 1) {
         throw xzBadData('Invalid LZMA2 filter properties');
       }
-      lzma2Props = filter.props[0]!;
+      const properties = filter.props[0]!;
+      if (decodeLzma2DictionarySize(properties) === null) {
+        throw xzBadData('Invalid LZMA2 filter properties');
+      }
+      lzma2Props = properties;
     } else if (info.kind === 'delta') {
       parseDeltaDistance(filter.props);
     } else if (info.kind === 'bcj') {
@@ -274,11 +279,7 @@ function parseDeltaDistance(props: Uint8Array): number {
   if (props.length !== 1) {
     throw xzBadData('Invalid delta filter properties');
   }
-  const distance = props[0]! + 1;
-  if (distance < 1 || distance > 256) {
-    throw xzBadData('Invalid delta filter distance');
-  }
-  return distance;
+  return props[0]! + 1;
 }
 
 function parseBcjStartOffset(filterId: bigint, props: Uint8Array): number {

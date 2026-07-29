@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createArchiveWriter, openArchive } from '@ismail-elkorchi/bytefold/web';
+import { createCompressor } from '@ismail-elkorchi/bytefold/compress';
 
 const encoder = new TextEncoder();
 const ZIP_BUDGET_DIVISOR = 16;
@@ -59,7 +60,7 @@ test('web adapter: openArchive(Blob zip) is seekable and bounded', async () => {
 });
 
 test('web adapter: openArchive(Blob gz) works end-to-end', async () => {
-  const gzBytes = await buildGzipFixture('hello.txt', 'hello from blob');
+  const gzBytes = await buildGzipFixture('hello from blob');
   const archive = await openArchive(new Blob([blobPartFromBytes(gzBytes)], { type: 'application/gzip' }), {
     filename: 'hello.txt.gz'
   });
@@ -332,17 +333,15 @@ async function buildZipFixture(): Promise<Uint8Array> {
   return concatChunks(chunks);
 }
 
-async function buildGzipFixture(name: string, payload: string): Promise<Uint8Array> {
-  const chunks: Uint8Array[] = [];
-  const writable = new WritableStream<Uint8Array>({
-    write(chunk) {
-      chunks.push(chunk);
-    }
-  });
-  const writer = createArchiveWriter('gz', writable);
-  await writer.add(name, encoder.encode(payload));
-  await writer.close();
-  return concatChunks(chunks);
+async function buildGzipFixture(payload: string): Promise<Uint8Array> {
+  return collect(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(payload));
+        controller.close();
+      }
+    }).pipeThrough(createCompressor({ algorithm: 'gzip' }))
+  );
 }
 
 async function collect(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {

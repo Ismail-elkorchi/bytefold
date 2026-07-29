@@ -23,14 +23,18 @@ import { openArchive } from "@ismail-elkorchi/bytefold";
 
 const input = await readFile("./archive.zip");
 const reader = await openArchive(input, { safetyProfile: "untrusted" });
-const report = await reader.audit();
-if (!report.isSafe) throw new Error("archive audit failed");
+try {
+  const report = await reader.audit();
+  if (!report.isSafe) throw new Error("archive audit failed");
 
-await reader.assertSafe();
-for await (const entry of reader.entries()) {
-  if (entry.isDirectory || entry.isSymlink) continue;
-  const data = await new Response(await entry.open()).arrayBuffer();
-  console.log(entry.name, data.byteLength);
+  await reader.assertSafe();
+  for await (const entry of reader.entries()) {
+    if (entry.isDirectory || entry.isSymlink) continue;
+    const data = await new Response(await entry.open()).arrayBuffer();
+    console.log(entry.name, data.byteLength);
+  }
+} finally {
+  await reader.close();
 }
 ```
 
@@ -52,6 +56,11 @@ for await (const entry of reader.entries()) {
 - Runtimes: Node `>=24`, current Deno, current Bun, modern browsers (web entrypoint).
 - Web entrypoint means `@ismail-elkorchi/bytefold/web` (browser runtime with `Uint8Array`/`Blob`/`ReadableStream`/HTTPS URL inputs).
 - The quickstart snippet above is Node-oriented; Deno/Bun can pass `Uint8Array` from their runtime file APIs.
+
+The package root is the high-level archive and compression façade. Import
+format-specific APIs such as `ZipReader`, `ZipError`, or `TarWriter` from
+`@ismail-elkorchi/bytefold/zip` or `@ismail-elkorchi/bytefold/tar`. Runtime
+transport helpers remain under `/node`, `/deno`, `/bun`, and `/web`.
 
 ## Security note
 

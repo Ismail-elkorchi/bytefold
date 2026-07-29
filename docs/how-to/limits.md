@@ -27,11 +27,15 @@ const reader = await openArchive(input, {
   },
 });
 
-const report = await reader.audit();
-console.log(JSON.stringify({
-  isSafe: report.isSafe,
-  issues: report.issues.map(({ code, severity }) => ({ code, severity })),
-}, null, 2));
+try {
+  const report = await reader.audit();
+  console.log(JSON.stringify({
+    isSafe: report.isSafe,
+    issues: report.issues.map(({ code, severity }) => ({ code, severity })),
+  }, null, 2));
+} finally {
+  await reader.close();
+}
 ```
 
 ## Expected output or shape

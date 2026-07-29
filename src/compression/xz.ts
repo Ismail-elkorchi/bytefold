@@ -8,6 +8,14 @@ import type { SafetyProfile } from '../compress/types.js';
 import { emitStable } from '../streams/emit.js';
 import { UNTRUSTED_RESOURCE_LIMITS, DEFAULT_RESOURCE_LIMITS } from '../limits.js';
 import { createFilterChain, validateFilterChain, type ByteSink, type FilterSpec } from './xzFilters.js';
+import {
+  decodeLzma2DictionarySize,
+  formatXzCheck,
+  isSupportedXzCheck,
+  readXzVli,
+  xzCheckSize
+} from './xzFormat.js';
+import { computeRatioLimitBytes } from './ratio.js';
 
 export type XzDecompressOptions = {
   signal?: AbortSignal;
@@ -15,12 +23,16 @@ export type XzDecompressOptions = {
   maxCompressionRatio?: number;
   maxDictionaryBytes?: bigint | number;
   maxBufferedInputBytes?: number;
+  maxIndexRecords?: number;
+  maxIndexBytes?: number;
   safetyProfile?: SafetyProfile;
 };
 
 export type XzLimitOptions = {
   maxDictionaryBytes?: bigint | number;
   maxBufferedInputBytes?: number;
+  maxIndexRecords?: number;
+  maxIndexBytes?: number;
   safetyProfile?: SafetyProfile;
 };
 
@@ -35,6 +47,8 @@ type ResolvedOptions = {
   maxCompressionRatio?: number;
   maxDictionaryBytes: bigint;
   maxBufferedInputBytes: number;
+  maxIndexRecords: number;
+  maxIndexBytes: number;
   safetyProfile: SafetyProfile;
 };
 
@@ -50,10 +64,14 @@ export function createXzDecompressStream(
   const limitOptions: XzLimitOptions = { safetyProfile };
   if (options.maxDictionaryBytes !== undefined) limitOptions.maxDictionaryBytes = options.maxDictionaryBytes;
   if (options.maxBufferedInputBytes !== undefined) limitOptions.maxBufferedInputBytes = options.maxBufferedInputBytes;
+  if (options.maxIndexRecords !== undefined) limitOptions.maxIndexRecords = options.maxIndexRecords;
+  if (options.maxIndexBytes !== undefined) limitOptions.maxIndexBytes = options.maxIndexBytes;
   const resolvedLimits = resolveXzLimits(limitOptions);
   const resolved: ResolvedOptions = {
     maxDictionaryBytes: resolvedLimits.maxDictionaryBytes,
     maxBufferedInputBytes: resolvedLimits.maxBufferedInputBytes,
+    maxIndexRecords: resolvedLimits.maxIndexRecords,
+    maxIndexBytes: resolvedLimits.maxIndexBytes,
     safetyProfile,
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.maxOutputBytes !== undefined ? { maxOutputBytes: toBigInt(options.maxOutputBytes) } : {}),
@@ -83,14 +101,26 @@ export function createXzDecompressStream(
 export function resolveXzLimits(options: XzLimitOptions = {}): {
   maxDictionaryBytes: bigint;
   maxBufferedInputBytes: number;
+  maxIndexRecords: number;
+  maxIndexBytes: number;
 } {
   const safetyProfile = options.safetyProfile ?? 'strict';
+  const defaults =
+    safetyProfile === 'untrusted' ? UNTRUSTED_RESOURCE_LIMITS : DEFAULT_RESOURCE_LIMITS;
   return {
     maxDictionaryBytes: resolveMaxDictionaryBytes(options.maxDictionaryBytes, safetyProfile),
     maxBufferedInputBytes:
       typeof options.maxBufferedInputBytes === 'number' && Number.isFinite(options.maxBufferedInputBytes)
-        ? Math.max(1, Math.floor(options.maxBufferedInputBytes))
-        : DEFAULT_MAX_BUFFERED_INPUT
+        ? Math.max(0, Math.floor(options.maxBufferedInputBytes))
+        : DEFAULT_MAX_BUFFERED_INPUT,
+    maxIndexRecords:
+      typeof options.maxIndexRecords === 'number' && Number.isSafeInteger(options.maxIndexRecords)
+        ? Math.max(0, options.maxIndexRecords)
+        : defaults.maxXzIndexRecords,
+    maxIndexBytes:
+      typeof options.maxIndexBytes === 'number' && Number.isSafeInteger(options.maxIndexBytes)
+        ? Math.max(0, options.maxIndexBytes)
+        : defaults.maxXzIndexBytes
   };
 }
 
@@ -104,7 +134,6 @@ export function readXzDictionarySize(data: Uint8Array): number | undefined {
   const headerSizeByte = data[offset]!;
   if (headerSizeByte === 0x00) return undefined;
   const headerSize = (headerSizeByte + 1) * 4;
-  if (headerSize < 8 || headerSize > 1024) return undefined;
   if (offset + headerSize > data.length) return undefined;
   const header = data.subarray(offset, offset + headerSize);
   try {
@@ -117,7 +146,6 @@ export function readXzDictionarySize(data: Uint8Array): number | undefined {
     const flags = header[pos++]!;
     if ((flags & 0x3c) !== 0) return undefined;
     const filterCount = (flags & 0x03) + 1;
-    if (filterCount > 4) return undefined;
 
     const hasCompressedSize = (flags & 0x40) !== 0;
     const hasUncompressedSize = (flags & 0x80) !== 0;
@@ -194,6 +222,8 @@ class XzDecoder {
   private block: BlockState | null = null;
   private index: IndexState | null = null;
   private indexSize = 0;
+  private totalIndexRecords = 0;
+  private totalIndexBytes = 0;
   private streamStartOffset = 0;
   private streamPaddingRemaining: number | null = null;
   private bytesIn = 0;
@@ -227,8 +257,12 @@ class XzDecoder {
 
   private enforceBufferLimit(): void {
     if (this.queue.length > this.options.maxBufferedInputBytes) {
-      throw new CompressionError('COMPRESSION_XZ_BUFFER_LIMIT', 'XZ buffered input exceeds limit', {
-        algorithm: 'xz'
+      throw new CompressionError('COMPRESSION_RESOURCE_LIMIT', 'XZ buffered input exceeds limit', {
+        algorithm: 'xz',
+        context: {
+          limitBytes: String(this.options.maxBufferedInputBytes),
+          observedBytes: String(this.queue.length)
+        }
       });
     }
   }
@@ -283,12 +317,12 @@ class XzDecoder {
       throw xzBadData('XZ stream header CRC mismatch');
     }
     const checkType = flags[1]! & 0x0f;
-    const checkSize = checkSizeForId(checkType);
-    const supported = isSupportedCheckType(checkType);
+    const checkSize = xzCheckSize(checkType);
+    const supported = isSupportedXzCheck(checkType);
     if (!supported && this.options.safetyProfile !== 'compatible') {
       throw new CompressionError(
         'COMPRESSION_XZ_UNSUPPORTED_CHECK',
-        `XZ check type ${describeCheck(checkType)} is not supported`,
+        `XZ check type ${formatXzCheck(checkType)} is not supported`,
         { algorithm: 'xz' }
       );
     }
@@ -323,13 +357,7 @@ class XzDecoder {
       return true;
     }
     const headerSizeByte = peek;
-    if (headerSizeByte === 0x00) {
-      throw xzBadData('Unexpected index indicator in block header');
-    }
     const headerSize = (headerSizeByte + 1) * 4;
-    if (headerSize < 8 || headerSize > 1024) {
-      throw xzBadData('Invalid XZ block header size');
-    }
     if (this.queue.length < headerSize) {
       if (this.queue.done) throw xzTruncated('Truncated XZ block header');
       return false;
@@ -350,9 +378,6 @@ class XzDecoder {
       });
     }
     const filterCount = (flags & 0x03) + 1;
-    if (filterCount > 4) {
-      throw xzBadData('Invalid XZ filter count');
-    }
     const hasCompressedSize = (flags & 0x40) !== 0;
     const hasUncompressedSize = (flags & 0x80) !== 0;
 
@@ -493,7 +518,7 @@ class XzDecoder {
         if (!matches(stored, computed)) {
           throw new CompressionError('COMPRESSION_XZ_BAD_CHECK', 'XZ check mismatch', {
             algorithm: 'xz',
-            context: { check: describeCheck(this.checkType) }
+            context: { check: formatXzCheck(this.checkType) }
           });
         }
       }
@@ -502,6 +527,17 @@ class XzDecoder {
 
     const unpaddedSize = BigInt(this.block.headerSize + this.block.compressedConsumed + this.checkSize);
     const uncompressedSize = this.output.totalOut - this.block.outputStart;
+    const nextTotalIndexRecords = this.totalIndexRecords + 1;
+    if (nextTotalIndexRecords > this.options.maxIndexRecords) {
+      throw new CompressionError('COMPRESSION_RESOURCE_LIMIT', 'XZ block count exceeds index record limit', {
+        algorithm: 'xz',
+        context: {
+          requiredIndexRecords: String(nextTotalIndexRecords),
+          limitIndexRecords: String(this.options.maxIndexRecords)
+        }
+      });
+    }
+    this.totalIndexRecords = nextTotalIndexRecords;
     this.blocks.push({ unpaddedSize, uncompressedSize });
 
     this.block = null;
@@ -535,6 +571,7 @@ class XzDecoder {
         }
         index.crc.update(new Uint8Array([indicator]));
         index.indicatorRead = true;
+        this.enforceIndexByteLimit(index.startOffset);
       }
       const vli = tryReadVliWithBytes(this.queue);
       if (!vli) {
@@ -542,6 +579,7 @@ class XzDecoder {
         return false;
       }
       index.crc.update(vli.bytes);
+      this.enforceIndexByteLimit(index.startOffset);
       index.recordCount = toNumberOrThrow(vli.value, 'Index record count');
       if (index.recordCount !== this.blocks.length) {
         throw xzBadData('XZ index record count mismatch');
@@ -557,6 +595,7 @@ class XzDecoder {
           return false;
         }
         index.crc.update(read.bytes);
+        this.enforceIndexByteLimit(index.startOffset);
         unpadded = read;
         index.pendingUnpadded = read;
       }
@@ -566,6 +605,7 @@ class XzDecoder {
         return false;
       }
       index.crc.update(uncompressed.bytes);
+      this.enforceIndexByteLimit(index.startOffset);
       const expected = this.blocks[index.recordsRead]!;
       if (unpadded.value !== expected.unpaddedSize || uncompressed.value !== expected.uncompressedSize) {
         throw xzBadData('XZ index entries do not match decoded blocks');
@@ -586,6 +626,7 @@ class XzDecoder {
         return false;
       }
       index.crc.update(new Uint8Array([byte]));
+      this.enforceIndexByteLimit(index.startOffset);
       if (byte !== 0x00) throw xzBadData('Non-zero bytes in XZ index padding');
       index.paddingRemaining -= 1;
     }
@@ -595,14 +636,29 @@ class XzDecoder {
       return false;
     }
     const storedBytes = this.queue.readBytes(4)!;
+    this.enforceIndexByteLimit(index.startOffset);
     const storedCrc = readUint32LE(storedBytes, 0);
     if (index.crc.digest() !== storedCrc) {
       throw xzBadData('XZ index CRC mismatch');
     }
     this.indexSize = this.queue.totalRead - index.startOffset;
+    this.totalIndexBytes += this.indexSize;
     this.index = null;
     this.state = 'footer';
     return true;
+  }
+
+  private enforceIndexByteLimit(indexStartOffset: number): void {
+    const observedBytes = this.totalIndexBytes + this.queue.totalRead - indexStartOffset;
+    if (observedBytes > this.options.maxIndexBytes) {
+      throw new CompressionError('COMPRESSION_RESOURCE_LIMIT', 'XZ index size exceeds limit', {
+        algorithm: 'xz',
+        context: {
+          requiredIndexBytes: String(observedBytes),
+          limitIndexBytes: String(this.options.maxIndexBytes)
+        }
+      });
+    }
   }
 
   private decodeFooter(): boolean {
@@ -825,7 +881,6 @@ class Lzma2StreamDecoder {
         const control = this.control;
         const uncompressedSize = (((control & 0x1f) << 16) | (header[0]! << 8) | header[1]!) + 1;
         const compressedSize = ((header[2]! << 8) | header[3]!) + 1;
-        if (compressedSize <= 0) throw lzmaBadData('Invalid LZMA2 compressed size');
         if (needsProps) {
           const props = header[4]!;
           this.lzma.resetProperties(props);
@@ -851,8 +906,8 @@ class Lzma2StreamDecoder {
         if (!data) return false;
         const range = new RangeDecoder(data, 0, this.compressedSize);
         this.lzma.decode(range, this.uncompressedSize);
-        if (range.position !== range.limit) {
-          throw lzmaBadData('LZMA2 chunk has unused compressed bytes');
+        if (range.position !== range.limit || !range.isFinished) {
+          throw lzmaBadData('Invalid LZMA2 chunk termination');
         }
         this.state = 'control';
       }
@@ -1016,11 +1071,11 @@ class LzmaDecoder {
           distance = posSlot;
         } else {
           const directBits = (posSlot >> 1) - 1;
-          distance = (2 | (posSlot & 1)) << directBits;
+          distance = (2 | (posSlot & 1)) * 2 ** directBits;
           if (posSlot < K_END_POS_MODEL_INDEX) {
             distance += decodeReverseBitTree(range, this.posDecoders, distance - posSlot, directBits);
           } else {
-            distance += range.decodeDirectBits(directBits - K_NUM_ALIGN_BITS) << K_NUM_ALIGN_BITS;
+            distance += range.decodeDirectBits(directBits - K_NUM_ALIGN_BITS) * 2 ** K_NUM_ALIGN_BITS;
             distance += decodeReverseBitTree(range, this.align, 0, K_NUM_ALIGN_BITS);
           }
         }
@@ -1201,8 +1256,12 @@ class OutputSink {
 
   private ensureLimits(): void {
     if (this.options.maxOutputBytes !== undefined && this.bytesOut > this.options.maxOutputBytes) {
-      throw new CompressionError('COMPRESSION_XZ_LIMIT_EXCEEDED', 'XZ output exceeds maxOutputBytes', {
-        algorithm: 'xz'
+      throw new CompressionError('COMPRESSION_RESOURCE_LIMIT', 'XZ output exceeds maxOutputBytes', {
+        algorithm: 'xz',
+        context: {
+          limitBytes: this.options.maxOutputBytes.toString(),
+          observedBytes: this.bytesOut.toString()
+        }
       });
     }
     if (this.options.signal && (this.bytesOut & 0x3fffn) === 0n) {
@@ -1212,10 +1271,16 @@ class OutputSink {
 
   verifyRatio(totalIn: number, maxCompressionRatio?: number): void {
     if (!maxCompressionRatio || maxCompressionRatio <= 0) return;
-    const limit = BigInt(Math.ceil(totalIn * maxCompressionRatio));
+    const limit = computeRatioLimitBytes(BigInt(totalIn), maxCompressionRatio);
     if (this.bytesOut > limit) {
-      throw new CompressionError('COMPRESSION_XZ_LIMIT_EXCEEDED', 'XZ output exceeds maxCompressionRatio', {
-        algorithm: 'xz'
+      throw new CompressionError('COMPRESSION_RESOURCE_LIMIT', 'XZ output exceeds maxCompressionRatio', {
+        algorithm: 'xz',
+        context: {
+          limitRatio: String(maxCompressionRatio),
+          inputBytes: String(totalIn),
+          allowedBytes: limit.toString(),
+          observedBytes: this.bytesOut.toString()
+        }
       });
     }
   }
@@ -1276,13 +1341,20 @@ class RangeDecoder {
     if (size < 5) throw lzmaBadData('Truncated LZMA stream');
     this.pos = start;
     this.limit = start + size;
-    for (let i = 0; i < 5; i += 1) {
+    if (this.readByte() !== 0x00) {
+      throw lzmaBadData('Invalid LZMA range-coder initialization');
+    }
+    for (let i = 0; i < 4; i += 1) {
       this.code = ((this.code << 8) | this.readByte()) >>> 0;
     }
   }
 
   get position(): number {
     return this.pos;
+  }
+
+  get isFinished(): boolean {
+    return this.code === 0;
   }
 
   decodeBit(probs: Uint16Array, index: number): number {
@@ -1334,8 +1406,6 @@ class RangeDecoder {
     return this.buffer[this.pos++]!;
   }
 }
-
-const MAX_VLI = (1n << 63n) - 1n;
 
 const K_NUM_POS_BITS_MAX = 4;
 const K_NUM_POS_STATES_MAX = 1 << K_NUM_POS_BITS_MAX;
@@ -1438,20 +1508,10 @@ function readVliFromBuffer(
   buffer: Uint8Array,
   start: number
 ): { value: bigint; offset: number } {
-  let offset = start;
-  let value = 0n;
-  let shift = 0n;
-  for (let i = 0; i < 9; i += 1) {
-    if (offset >= buffer.length - 4) throw xzBadData('XZ block header truncated');
-    const byte = buffer[offset++]!;
-    value |= BigInt(byte & 0x7f) << shift;
-    if ((byte & 0x80) === 0) {
-      if (value > MAX_VLI) throw xzBadData('XZ VLI exceeds 63 bits');
-      return { value, offset };
-    }
-    shift += 7n;
-  }
-  throw xzBadData('XZ VLI is too long');
+  const result = readXzVli(buffer, start, buffer.length - 4);
+  if (result.status === 'complete') return result;
+  if (result.status === 'incomplete') throw xzBadData('XZ block header truncated');
+  throw xzBadData('Invalid XZ VLI encoding');
 }
 
 function tryReadVliWithBytes(queue: ByteQueue): { value: bigint; bytes: Uint8Array } | null {
@@ -1459,29 +1519,17 @@ function tryReadVliWithBytes(queue: ByteQueue): { value: bigint; bytes: Uint8Arr
   if (available === 0) return null;
   const peek = queue.peekBytes(available);
   if (!peek) return null;
-  let value = 0n;
-  let shift = 0n;
-  for (let i = 0; i < peek.length; i += 1) {
-    const byte = peek[i]!;
-    value |= BigInt(byte & 0x7f) << shift;
-    if ((byte & 0x80) === 0) {
-      if (value > MAX_VLI) throw xzBadData('XZ VLI exceeds 63 bits');
-      const bytes = queue.readBytes(i + 1)!;
-      return { value, bytes };
-    }
-    shift += 7n;
-  }
-  if (available < 9) return null;
-  throw xzBadData('XZ VLI is too long');
+  const result = readXzVli(peek, 0, peek.length);
+  if (result.status === 'incomplete') return null;
+  if (result.status === 'invalid') throw xzBadData('Invalid XZ VLI encoding');
+  const bytes = queue.readBytes(result.offset)!;
+  return { value: result.value, bytes };
 }
 
 function decodeDictionarySize(props: number): number {
-  const bits = props & 0x3f;
-  if (bits > 40) throw xzBadData('Invalid LZMA2 dictionary size');
-  if (bits === 40) return 0xffffffff;
-  const base = 2 | (bits & 1);
-  const shift = (bits >> 1) + 11;
-  return base * 2 ** shift;
+  const size = decodeLzma2DictionarySize(props);
+  if (size === null) throw xzBadData('Invalid LZMA2 dictionary size');
+  return size;
 }
 
 function resolveMaxDictionaryBytes(value: bigint | number | undefined, safetyProfile: SafetyProfile): bigint {
@@ -1499,27 +1547,6 @@ function toNumberOrThrow(value: bigint, label: string): number {
     throw xzBadData(`${label} exceeds safe integer range`);
   }
   return Number(value);
-}
-
-function checkSizeForId(id: number): number {
-  if (id === 0x00) return 0;
-  if (id <= 0x03) return 4;
-  if (id <= 0x06) return 8;
-  if (id <= 0x09) return 16;
-  if (id <= 0x0c) return 32;
-  return 64;
-}
-
-function isSupportedCheckType(id: number): boolean {
-  return id === 0x00 || id === 0x01 || id === 0x04 || id === 0x0a;
-}
-
-function describeCheck(id: number): string {
-  if (id === 0x00) return 'none';
-  if (id === 0x01) return 'crc32';
-  if (id === 0x04) return 'crc64';
-  if (id === 0x0a) return 'sha256';
-  return `0x${id.toString(16)}`;
 }
 
 function matches(a: Uint8Array, b: Uint8Array): boolean {

@@ -35,6 +35,72 @@ test('gzip FHCRC mismatch throws typed error', async () => {
   );
 });
 
+test('gzip FNAME uses ISO-8859-1 byte-to-code-point mapping', async () => {
+  const bytes = new Uint8Array(await readFile(FIXTURE_OK));
+  bytes[10] = 0x80;
+  const headerCrc = crc32(bytes.subarray(0, 20));
+  bytes[20] = headerCrc & 0xff;
+  bytes[21] = (headerCrc >>> 8) & 0xff;
+
+  const reader = await openArchive(bytes, { format: 'gz' });
+  for await (const entry of reader.entries()) {
+    assert.equal(entry.name, '\u0080ello.txt');
+  }
+});
+
+test('gzip rejects invalid fixed header fields before invoking the backend', async () => {
+  const valid = new Uint8Array(await readFile(FIXTURE_OK));
+  const cases: Array<{ name: string; data: Uint8Array }> = [
+    { name: 'truncated header', data: valid.subarray(0, 9) },
+    {
+      name: 'invalid magic',
+      data: mutate(valid, (bytes) => {
+        bytes[0] = 0;
+      })
+    },
+    {
+      name: 'unsupported compression method',
+      data: mutate(valid, (bytes) => {
+        bytes[2] = 0;
+      })
+    },
+    {
+      name: 'reserved flag',
+      data: mutate(valid, (bytes) => {
+        bytes[3] = bytes[3]! | 0x20;
+      })
+    }
+  ];
+
+  for (const { name, data } of cases) {
+    await assert.rejects(
+      () => openArchive(data, { format: 'gz' }),
+      (err: unknown) => {
+        assert.ok(err instanceof CompressionError, name);
+        assert.equal(err.code, 'COMPRESSION_GZIP_BAD_HEADER', name);
+        return true;
+      }
+    );
+  }
+});
+
+function mutate(input: Uint8Array, update: (bytes: Uint8Array) => void): Uint8Array {
+  const output = input.slice();
+  update(output);
+  return output;
+}
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc & 1) !== 0 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
 async function collect(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];

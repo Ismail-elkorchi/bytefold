@@ -17,7 +17,8 @@ node examples/troubleshoot-errors.mjs
 Equivalent API pattern:
 
 ```ts
-import { ArchiveError, ZipError, openArchive } from "@ismail-elkorchi/bytefold";
+import { ArchiveError, openArchive } from "@ismail-elkorchi/bytefold";
+import { ZipError } from "@ismail-elkorchi/bytefold/zip";
 
 try {
   await openArchive(new TextEncoder().encode("not-an-archive"), { safetyProfile: "strict" });

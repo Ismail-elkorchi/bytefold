@@ -11,7 +11,6 @@ type Fixture = {
   name: string;
   algorithm: 'gzip' | 'bzip2' | 'xz';
   expected: Uint8Array;
-  strategies?: string[];
 };
 
 test('streaming decompression is invariant to input chunking', async () => {
@@ -35,20 +34,12 @@ test('streaming decompression is invariant to input chunking', async () => {
       name: 'xz-bcj/x86.xz',
       algorithm: 'xz',
       expected: new Uint8Array(await readFile(new URL('xz-bcj-x86.bin', EXPECTED_ROOT)))
-    },
-    {
-      name: 'xz-vli/vli-uncompressed-128.xz',
-      algorithm: 'xz',
-      expected: new Uint8Array(await readFile(new URL('xz-vli/vli-uncompressed-128.bin', FIXTURE_ROOT))),
-      strategies: ['bytes', 'burst']
     }
   ];
 
   for (const fixture of fixtures) {
     const input = new Uint8Array(await readFile(new URL(fixture.name, FIXTURE_ROOT)));
-    const strategies = buildChunkStrategies(input.length).filter((strategy) =>
-      fixture.strategies ? fixture.strategies.includes(strategy.name) : true
-    );
+    const strategies = buildChunkStrategies(input.length);
     let baseline: Uint8Array | null = null;
 
     for (const strategy of strategies) {

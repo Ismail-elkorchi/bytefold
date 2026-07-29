@@ -2,8 +2,10 @@ import { sanitizeErrorContext } from '../errorContext.js';
 
 /** Stable error codes for compression operations. */
 export type CompressionErrorCode =
+  | 'COMPRESSION_INVALID_OPTIONS'
   | 'COMPRESSION_UNSUPPORTED_ALGORITHM'
   | 'COMPRESSION_BACKEND_UNAVAILABLE'
+  | 'COMPRESSION_BAD_DATA'
   | 'COMPRESSION_RESOURCE_LIMIT'
   | 'COMPRESSION_GZIP_BAD_HEADER'
   | 'COMPRESSION_BZIP2_BAD_DATA'
@@ -11,10 +13,8 @@ export type CompressionErrorCode =
   | 'COMPRESSION_XZ_BAD_DATA'
   | 'COMPRESSION_XZ_BAD_CHECK'
   | 'COMPRESSION_XZ_TRUNCATED'
-  | 'COMPRESSION_XZ_BUFFER_LIMIT'
   | 'COMPRESSION_XZ_UNSUPPORTED_FILTER'
   | 'COMPRESSION_XZ_UNSUPPORTED_CHECK'
-  | 'COMPRESSION_XZ_LIMIT_EXCEEDED'
   | 'COMPRESSION_LZMA_BAD_DATA';
 
 /** Error thrown for compression backend failures or unsupported algorithms. */

@@ -55,10 +55,6 @@
     "./web": {
       "types": "./dist/web/index.d.ts",
       "default": "./dist/web/index.js"
-    },
-    "./support": {
-      "types": "./dist/support.d.ts",
-      "default": "./dist/support.js"
     }
   },
   "main": "./dist/index.js",

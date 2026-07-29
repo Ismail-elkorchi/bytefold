@@ -100,6 +100,9 @@ class Deflate64Inflater {
     if (this.state !== 'DONE') {
       throw new ZipError('ZIP_TRUNCATED', 'Deflate64 stream truncated');
     }
+    if (this.reader.remainingBits > 7) {
+      throw new ZipError('ZIP_DEFLATE64_BAD_DATA', 'Trailing bytes after Deflate64 stream');
+    }
     this.flushOutput(controller);
   }
 
@@ -212,7 +215,8 @@ class Deflate64Inflater {
         codeIndex: 0,
         lengths: [],
         prevLength: 0,
-        table: null
+        table: null,
+        pendingRepeat: null
       };
     }
     const dyn = this.dyn;
@@ -229,6 +233,9 @@ class Deflate64Inflater {
           const val = this.reader.readBits(5);
           if (val === null) return false;
           dyn.hdist = val + 1;
+          if (dyn.hlit > 286) {
+            throw new ZipError('ZIP_DEFLATE64_BAD_DATA', 'Invalid literal/length code count');
+          }
           dyn.stage = 'HCLEN';
           break;
         }
@@ -257,6 +264,20 @@ class Deflate64Inflater {
           }
           const total = dyn.hlit + dyn.hdist;
           while (dyn.lengths.length < total) {
+            if (dyn.pendingRepeat) {
+              const repeatBits = this.reader.readBits(dyn.pendingRepeat.extraBits);
+              if (repeatBits === null) return false;
+              const repeat = dyn.pendingRepeat.base + repeatBits;
+              if (dyn.lengths.length + repeat > total) {
+                throw new ZipError('ZIP_DEFLATE64_BAD_DATA', 'Huffman code lengths exceed declared count');
+              }
+              for (let i = 0; i < repeat; i += 1) {
+                dyn.lengths.push(dyn.pendingRepeat.value);
+              }
+              dyn.prevLength = dyn.pendingRepeat.value;
+              dyn.pendingRepeat = null;
+              continue;
+            }
             const sym = this.decodeSymbol(dyn.table);
             if (sym === null) return false;
             if (sym <= 15) {
@@ -265,44 +286,34 @@ class Deflate64Inflater {
               continue;
             }
             if (sym === 16) {
-              const repeatBits = this.reader.readBits(2);
-              if (repeatBits === null) return false;
-              const repeat = 3 + repeatBits;
               if (dyn.lengths.length === 0) {
                 throw new ZipError('ZIP_DEFLATE64_BAD_DATA', 'Invalid repeat in Huffman lengths');
               }
-              for (let i = 0; i < repeat; i += 1) {
-                dyn.lengths.push(dyn.prevLength);
-              }
+              dyn.pendingRepeat = { extraBits: 2, base: 3, value: dyn.prevLength };
               continue;
             }
             if (sym === 17) {
-              const repeatBits = this.reader.readBits(3);
-              if (repeatBits === null) return false;
-              const repeat = 3 + repeatBits;
-              for (let i = 0; i < repeat; i += 1) {
-                dyn.lengths.push(0);
-              }
-              dyn.prevLength = 0;
+              dyn.pendingRepeat = { extraBits: 3, base: 3, value: 0 };
               continue;
             }
             if (sym === 18) {
-              const repeatBits = this.reader.readBits(7);
-              if (repeatBits === null) return false;
-              const repeat = 11 + repeatBits;
-              for (let i = 0; i < repeat; i += 1) {
-                dyn.lengths.push(0);
-              }
-              dyn.prevLength = 0;
+              dyn.pendingRepeat = { extraBits: 7, base: 11, value: 0 };
               continue;
             }
             throw new ZipError('ZIP_DEFLATE64_BAD_DATA', 'Invalid Huffman length symbol');
           }
 
           const litLengths = dyn.lengths.slice(0, dyn.hlit);
-          const distLengths = dyn.lengths.slice(dyn.hlit);
+          const distLengths = dyn.lengths.slice(dyn.hlit, total);
+          if (litLengths[256] === 0) {
+            throw new ZipError('ZIP_DEFLATE64_BAD_DATA', 'Literal/length tree is missing end-of-block code');
+          }
           this.litTable = buildHuffmanTable(litLengths);
-          this.distTable = buildHuffmanTable(distLengths);
+          const hasDistanceCodes = distLengths.some((length) => length !== 0);
+          if (!hasDistanceCodes && distLengths.length !== 1) {
+            throw new ZipError('ZIP_DEFLATE64_BAD_DATA', 'Invalid empty distance tree');
+          }
+          this.distTable = hasDistanceCodes ? buildHuffmanTable(distLengths) : null;
           this.dyn = null;
           return true;
         }
@@ -313,8 +324,8 @@ class Deflate64Inflater {
   }
 
   private decodeCompressed(controller: TransformStreamDefaultController<Uint8Array>): boolean {
-    if (!this.litTable || !this.distTable) {
-      throw new ZipError('ZIP_DEFLATE64_BAD_DATA', 'Missing Huffman tables');
+    if (!this.litTable) {
+      throw new ZipError('ZIP_DEFLATE64_BAD_DATA', 'Missing literal/length Huffman table');
     }
     while (true) {
       if (this.pendingStage === 'lengthExtra') {
@@ -326,6 +337,9 @@ class Deflate64Inflater {
       }
 
       if (this.pendingStage === 'distanceSymbol') {
+        if (!this.distTable) {
+          throw new ZipError('ZIP_DEFLATE64_BAD_DATA', 'Length code used without a distance tree');
+        }
         const sym = this.decodeSymbol(this.distTable);
         if (sym === null) return false;
         const distInfo = decodeDistance(sym);
@@ -377,16 +391,16 @@ class Deflate64Inflater {
   }
 
   private decodeSymbol(table: HuffmanTable): number | null {
-    if (!this.reader.ensureBits(table.maxBits)) {
-      return null;
-    }
-    const bits = this.reader.peekBits(table.maxBits);
+    this.reader.ensureBits(table.maxBits);
+    const bits = this.reader.peekBitsPadded(table.maxBits);
     if (bits === null) return null;
     const entry = table.table[bits] ?? 0;
     const len = entry >>> 16;
     if (len === 0) {
+      if (!this.reader.isFinished && this.reader.availableBits < table.maxBits) return null;
       throw new ZipError('ZIP_DEFLATE64_BAD_DATA', 'Invalid Huffman code');
     }
+    if (len > this.reader.availableBits) return null;
     this.reader.dropBits(len);
     return entry & 0xffff;
   }
@@ -433,6 +447,7 @@ type DynamicState = {
   lengths: number[];
   prevLength: number;
   table: HuffmanTable | null;
+  pendingRepeat: { extraBits: number; base: number; value: number } | null;
 };
 
 const EMPTY_CHUNK = new Uint8Array(0);
@@ -453,6 +468,23 @@ class BitReader {
 
   finish(): void {
     this.finished = true;
+  }
+
+  get availableBits(): number {
+    return this.bitCount;
+  }
+
+  get isFinished(): boolean {
+    return this.finished;
+  }
+
+  get remainingBits(): number {
+    let unreadBytes = 0;
+    for (let i = this.chunkIndex; i < this.chunks.length; i += 1) {
+      const chunk = this.chunks[i]!;
+      unreadBytes += i === this.chunkIndex ? chunk.length - this.chunkOffset : chunk.length;
+    }
+    return this.bitCount + unreadBytes * 8;
   }
 
   ensureBits(count: number): boolean {
@@ -476,8 +508,8 @@ class BitReader {
     return value;
   }
 
-  peekBits(count: number): number | null {
-    if (!this.ensureBits(count)) return null;
+  peekBitsPadded(count: number): number | null {
+    if (this.bitCount === 0) return null;
     const mask = count === 32 ? 0xffffffff : (1 << count) - 1;
     return this.bitBuffer & mask;
   }

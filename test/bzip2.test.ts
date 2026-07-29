@@ -76,6 +76,41 @@ test('bzip2 corruption throws typed error', async () => {
   );
 });
 
+test('bzip2 rejects an empty input instead of treating it as an empty stream', async () => {
+  await assert.rejects(
+    () => collect(chunkStream(new Uint8Array(0)).pipeThrough(createDecompressor({ algorithm: 'bzip2' }))),
+    (err: unknown) =>
+      err instanceof CompressionError && err.code === 'COMPRESSION_BZIP2_BAD_DATA'
+  );
+});
+
+test('bzip2 reports output ceilings as resource-limit failures', async () => {
+  const data = await readFixture('hello.txt.bz2');
+  await assert.rejects(
+    () =>
+      collect(
+        chunkStream(data, 1).pipeThrough(
+          createDecompressor({ algorithm: 'bzip2', maxOutputBytes: 0 })
+        )
+      ),
+    (err: unknown) =>
+      err instanceof CompressionError && err.code === 'COMPRESSION_RESOURCE_LIMIT'
+  );
+});
+
+test('bzip2 handles large finite compression-ratio ceilings without numeric overflow', async () => {
+  const data = await readFixture('hello.txt.bz2');
+  const output = await collect(
+    chunkStream(data, 1).pipeThrough(
+      createDecompressor({
+        algorithm: 'bzip2',
+        maxCompressionRatio: Number.MAX_VALUE
+      })
+    )
+  );
+  assert.equal(decoder.decode(output), 'hello bzip2\n');
+});
+
 test('bzip2 aborts when signal is triggered mid-stream', async () => {
   const data = await readFixture('fixture.tar.bz2');
   const controller = new AbortController();

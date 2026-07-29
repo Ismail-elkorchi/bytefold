@@ -2,10 +2,10 @@ import { throwIfAborted } from '../abort.js';
 import { readUint32LE } from '../binary.js';
 import { Crc32 } from '../crc32.js';
 import type { RandomAccess } from '../reader/RandomAccess.js';
+import { decodeLzma2DictionarySize, readXzVli } from './xzFormat.js';
 
 const FOOTER_MAGIC = new Uint8Array([0x59, 0x5a]);
 const LZMA2_FILTER_ID = 0x21n;
-const MAX_VLI = (1n << 63n) - 1n;
 const INDEX_PREFIX_BYTES = 32;
 const TAIL_SCAN_CHUNK = 32 * 1024;
 
@@ -85,7 +85,6 @@ export async function preflightXzIndexLimits(
 
     const recordCount = readVli(prefix, 1, prefix.length);
     if (!recordCount) return null;
-    if (recordCount.value > MAX_VLI) return null;
     const recordCountNumber =
       recordCount.value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(recordCount.value) : Number.MAX_SAFE_INTEGER;
     totalIndexRecords += recordCount.value;
@@ -206,20 +205,8 @@ function readVli(
   start: number,
   end: number
 ): { value: bigint; offset: number } | null {
-  let offset = start;
-  let value = 0n;
-  let shift = 0n;
-  for (let i = 0; i < 9; i += 1) {
-    if (offset >= end) return null;
-    const byte = buffer[offset++]!;
-    value |= BigInt(byte & 0x7f) << shift;
-    if ((byte & 0x80) === 0) {
-      if (value > MAX_VLI) return null;
-      return { value, offset };
-    }
-    shift += 7n;
-  }
-  return null;
+  const result = readXzVli(buffer, start, end);
+  return result.status === 'complete' ? result : null;
 }
 
 function matchesMagic(value: Uint8Array, expected: Uint8Array): boolean {
@@ -279,7 +266,6 @@ async function readBlockDictionarySize(
   const headerSizeByte = headerSizeBuf[0]!;
   if (headerSizeByte === 0x00) return null;
   const headerSize = (headerSizeByte + 1) * 4;
-  if (headerSize < 8 || headerSize > 1024) return null;
   const header = await reader.read(blockOffset, headerSize, signal);
   if (header.length < headerSize) return null;
   const storedCrc = readUint32LE(header, header.length - 4);
@@ -291,7 +277,6 @@ async function readBlockDictionarySize(
   const flags = header[offset++]!;
   if ((flags & 0x3c) !== 0) return null;
   const filterCount = (flags & 0x03) + 1;
-  if (filterCount > 4) return null;
   const hasCompressedSize = (flags & 0x40) !== 0;
   const hasUncompressedSize = (flags & 0x80) !== 0;
   if (hasCompressedSize) {
@@ -330,18 +315,9 @@ async function readBlockDictionarySize(
   }
 
   if (lastFilter !== LZMA2_FILTER_ID || dictProp === null) return null;
-  const dictSize = decodeDictionarySize(dictProp);
+  const dictSize = decodeLzma2DictionarySize(dictProp);
   if (dictSize === null) return null;
   return dictSize;
-}
-
-function decodeDictionarySize(props: number): number | null {
-  const bits = props & 0x3f;
-  if (bits > 40) return null;
-  if (bits === 40) return 0xffffffff;
-  const base = 2 | (bits & 1);
-  const shift = (bits >> 1) + 11;
-  return base * 2 ** shift;
 }
 
 function normalizePreflightHeaderLimit(value: number): number {

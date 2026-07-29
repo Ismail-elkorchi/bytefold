@@ -20,9 +20,13 @@ Equivalent API pattern:
 import { openArchive } from "@ismail-elkorchi/bytefold";
 
 const reader = await openArchive(bytes, { safetyProfile: "untrusted" });
-const report = await reader.audit();
-if (!report.isSafe) throw new Error("Audit failed");
-await reader.assertSafe();
+try {
+  const report = await reader.audit();
+  if (!report.isSafe) throw new Error("Audit failed");
+  await reader.assertSafe();
+} finally {
+  await reader.close();
+}
 ```
 
 ## Expected output or shape

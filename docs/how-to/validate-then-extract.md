@@ -19,21 +19,25 @@ Equivalent API pattern:
 import { openArchive } from "@ismail-elkorchi/bytefold";
 
 const reader = await openArchive(input, { safetyProfile: "untrusted" });
-const report = await reader.audit();
+try {
+  const report = await reader.audit();
 
-if (!report.isSafe) {
-  console.error(JSON.stringify(report.issues, null, 2));
-  process.exitCode = 1;
-  throw new Error("Audit failed");
-}
+  if (!report.isSafe) {
+    console.error(JSON.stringify(report.issues, null, 2));
+    process.exitCode = 1;
+    throw new Error("Audit failed");
+  }
 
-await reader.assertSafe();
+  await reader.assertSafe();
 
-const extracted = new Map<string, Uint8Array>();
-for await (const entry of reader.entries()) {
-  if (entry.isDirectory || entry.isSymlink) continue;
-  const bytes = new Uint8Array(await new Response(await entry.open()).arrayBuffer());
-  extracted.set(entry.name, bytes);
+  const extracted = new Map<string, Uint8Array>();
+  for await (const entry of reader.entries()) {
+    if (entry.isDirectory || entry.isSymlink) continue;
+    const bytes = new Uint8Array(await new Response(await entry.open()).arrayBuffer());
+    extracted.set(entry.name, bytes);
+  }
+} finally {
+  await reader.close();
 }
 ```
 

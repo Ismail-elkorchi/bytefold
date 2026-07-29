@@ -40,9 +40,18 @@ needs hard ceilings.
 
 ## Writer options (`createArchiveWriter(format, writable, options?)`)
 
-- `format`: output archive format (`zip`, `tar`, `tgz`, `tar.gz`, `tar.zst`, `tar.br`, `gz`, `zst`, `br`)
-- Unsupported write formats throw `ARCHIVE_UNSUPPORTED_FORMAT` (`bz2`, `tar.bz2`, `xz`, `tar.xz`).
-- `options.zip`: ZIP writer options (`shouldForceZip64`, `defaultMethod`, `sinkSeekabilityPolicy`, progress callbacks, `signal`).
-- Universal `createArchiveWriter` rejects ZIP encryption/password. ZIP encryption is only available in Node-specific ZIP writer APIs.
-- `options.tar`: TAR writer options (`isDeterministic`, `signal`)
-- `options.compression`: compression tuning for layered/single-file compressed outputs (`level`, `quality`)
+- `format`: output archive format (`zip`, `tar`, `tgz`, `tar.gz`, `tar.zst`, `tar.br`)
+- `ArchiveWriterFormat` contains only archive/container formats. Use `createCompressor()` for raw gzip, Brotli, or Zstandard output; bzip2 and XZ remain read-only.
+- `add(name, source, options?)` requires an explicit source. Use an empty `Uint8Array` for directories and links.
+- ZIP writer options are flat: `shouldForceZip64`, `defaultMethod`, `sinkSeekabilityPolicy`, and `signal`.
+- TAR writer options are flat: `isDeterministic` and `signal`.
+- Layered TAR compression tuning uses `compression: { level?, quality? }`.
+- Writer options and per-entry options are selected by the literal format, so ZIP-only and TAR-only fields cannot be mixed.
+- Encryption, progress callbacks, and other format-specific controls remain on the advanced `/zip` API instead of leaking through the unified façade.
+
+## Compression transform options
+
+- `createCompressor()` accepts `CompressorOptions`. `level` is valid for gzip/deflate (`-1` through `9`) and Zstandard (`-131072` through `22`); `quality` is valid for Brotli (`0` through `11`). Tuning is rejected when the selected Web Compression Streams backend cannot apply it.
+- `createDecompressor()` accepts `DecompressorOptions`. Direct ceilings are `maxOutputBytes`, `maxCompressionRatio`, `maxDictionaryBytes`, and `maxBufferedInputBytes`.
+- `limits` on a decompressor is narrowed to `DecompressionLimits`, containing only output, ratio, dictionary, XZ-buffer/index, and bzip2-block ceilings. Direct scalar values take precedence over the corresponding `limits` value.
+- Invalid options fail synchronously with `COMPRESSION_INVALID_OPTIONS`. Any decompression ceiling failure uses `COMPRESSION_RESOURCE_LIMIT`.

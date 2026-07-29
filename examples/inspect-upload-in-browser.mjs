@@ -19,21 +19,25 @@ export async function run() {
 
   const uploadedFile = new Blob([bytes], { type: "application/zip" });
   const reader = await openArchive(uploadedFile, { safetyProfile: "untrusted" });
-  const entries = [];
-  for await (const entry of reader.entries()) {
-    entries.push({
-      name: entry.name,
-      size: entry.size.toString(),
-    });
-  }
+  try {
+    const entries = [];
+    for await (const entry of reader.entries()) {
+      entries.push({
+        name: entry.name,
+        size: entry.size.toString(),
+      });
+    }
 
-  const payload = {
-    isSuccessful: true,
-    format: reader.format,
-    entries,
-  };
-  console.log(JSON.stringify(payload, null, 2));
-  return payload;
+    const payload = {
+      isSuccessful: true,
+      format: reader.format,
+      entries,
+    };
+    console.log(JSON.stringify(payload, null, 2));
+    return payload;
+  } finally {
+    await reader.close();
+  }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
