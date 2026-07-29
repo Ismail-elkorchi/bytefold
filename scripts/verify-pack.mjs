@@ -200,16 +200,21 @@ function getExpectedExportArtifacts() {
   ]);
 
   for (const value of Object.values(exportsMap)) {
-    if (typeof value === 'string') {
-      expected.add(normalizePath(value));
-      continue;
-    }
-    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
-    if (typeof value.default === 'string') expected.add(normalizePath(value.default));
-    if (typeof value.types === 'string') expected.add(normalizePath(value.types));
+    collectExportTargets(value, expected);
   }
 
   return [...expected].filter((item) => item.length > 0).sort((a, b) => a.localeCompare(b));
+}
+
+function collectExportTargets(value, expected) {
+  if (typeof value === 'string') {
+    expected.add(normalizePath(value));
+    return;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  for (const nested of Object.values(value)) {
+    collectExportTargets(nested, expected);
+  }
 }
 
 function normalizePath(filePath) {

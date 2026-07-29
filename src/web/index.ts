@@ -1,41 +1,12 @@
 import type { ArchiveOpenOptions } from '../archive/types.js';
-import { createArchiveWriter, openArchive as openArchiveCore, type ArchiveReader } from '../archive/index.js';
+import { openArchive as openArchiveCore, type ArchiveReader } from '../archive/index.js';
+import type { ArchiveInput } from '../archive/contracts.js';
 import { ArchiveError } from '../archive/errors.js';
 import { readAllBytes } from '../streams/buffer.js';
 import { throwIfResponseContentLengthExceedsLimit } from '../streams/response.js';
 
-/** Typed archive error class for Web runtime adapters. */
-export { ArchiveError } from '../archive/errors.js';
-/** Archive report/input/options/domain types for Web runtime adapters. */
-export type {
-  ArchiveAuditReport,
-  ArchiveDetectionReport,
-  ArchiveEntry,
-  ArchiveFormat,
-  ArchiveInputKind,
-  ArchiveIssue,
-  ArchiveIssueSeverity,
-  ArchiveLimits,
-  ArchiveNormalizeReport,
-  ArchiveOpenOptions,
-  SafetyProfile
-} from '../archive/types.js';
-/** Unified archive reader/writer types. */
-export type { ArchiveReader, ArchiveWriter } from '../archive/index.js';
-/** Create archive writers from Web runtime entrypoint. */
-export { createArchiveWriter };
-
-/** Inputs accepted by the Web runtime adapter. */
-export type WebArchiveInput =
-  | Uint8Array
-  | ArrayBuffer
-  | ReadableStream<Uint8Array>
-  | Blob
-  | string
-  | URL;
-
 /** Open an archive input through Web runtime facilities. */
-export async function openArchive(input: WebArchiveInput, options?: ArchiveOpenOptions): Promise<ArchiveReader> {
+export async function openArchive(input: ArchiveInput, options?: ArchiveOpenOptions): Promise<ArchiveReader> {
   if (input instanceof Uint8Array || input instanceof ArrayBuffer) {
     return openArchiveCore(input, {
       ...options,

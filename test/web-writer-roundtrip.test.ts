@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createArchiveWriter, openArchive } from '@ismail-elkorchi/bytefold/web';
+import { createArchiveWriter, openArchive } from '../dist/runtime/web.js';
 
 const HELLO_FIXTURE_URL = new URL('../test/fixtures/expected/hello.txt', import.meta.url);
 

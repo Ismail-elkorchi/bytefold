@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { openArchive, ArchiveError } from '@ismail-elkorchi/bytefold/node';
+import { openArchive, ArchiveError } from '@ismail-elkorchi/bytefold';
 
 const FIXTURE_ROOT = new URL('../test/fixtures/', import.meta.url);
 

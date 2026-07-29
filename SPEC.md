@@ -12,19 +12,15 @@ Reference contract for public behavior guarantees and support coverage.
 
 ### npm (package.json exports)
 - `@ismail-elkorchi/bytefold`
-- `@ismail-elkorchi/bytefold/archive`
 - `@ismail-elkorchi/bytefold/compress`
 - `@ismail-elkorchi/bytefold/zip`
 - `@ismail-elkorchi/bytefold/tar`
-- `@ismail-elkorchi/bytefold/node`
 - `@ismail-elkorchi/bytefold/node/zip`
-- `@ismail-elkorchi/bytefold/deno`
-- `@ismail-elkorchi/bytefold/bun`
-- `@ismail-elkorchi/bytefold/web`
 
-The package root and runtime entrypoints expose unified archive/compression
-operations and transport helpers. ZIP/TAR classes, format errors, codec
-registration, and format-specific types are exposed only by `/zip`,
+The package root exposes one archive/compression facade. Package export
+conditions select the Node, Deno, Bun, or browser transport without changing
+the exported names or TypeScript contract. ZIP/TAR classes, format errors,
+codec registration, and format-specific types are exposed only by `/zip`,
 `/node/zip`, and `/tar`.
 
 ### jsr (jsr.json exports)
@@ -32,17 +28,17 @@ registration, and format-specific types are exposed only by `/zip`,
 
 ## Behavior guarantees
 
-- The package is ESM-only, has no runtime dependencies, and keeps runtime-specific adapters behind explicit entrypoints.
-- Default, archive, compression, ZIP, TAR, Deno, Bun, and Web entrypoints do not import `node:*` during module evaluation.
+- The package is ESM-only, has no runtime dependencies, and selects its runtime transport from package export conditions.
+- Default, compression, ZIP, and TAR entrypoints do not import `node:*` during module evaluation. The Node root loads its adapter only when `openArchive()` is called.
 - Enqueued stream chunks remain immutable, and streaming decompression is independent of input chunk boundaries.
 - Audit, normalization, decompression, and extraction enforce documented input, output, dictionary, entry-count, and compression-ratio limits without emitting beyond configured ceilings.
 - Errors and reports use exported TypeScript shapes and JSON-safe values. Error context cannot replace top-level error fields.
 - ZIP and TAR normalization is deterministic. Lossless ZIP normalization preserves compressed bytes where documented.
 - Extraction rejects traversal, escaping symlinks, collisions, and pre-existing file-system targets without modifying existing host content.
-- Runtime URL readers require HTTPS unless a Node, Deno, or Bun caller explicitly opts into HTTP. The Web entrypoint is always HTTPS-only.
+- Runtime URL readers require HTTPS unless a Node, Deno, or Bun caller explicitly opts into HTTP. The browser implementation is always HTTPS-only.
 - Seekable HTTP readers validate range lengths, validators, content encoding, and resource changes while keeping request and byte use bounded.
 - ZIP64 parsing and writing preserve 64-bit offsets and fail with typed ZIP errors for malformed structures.
-- XZ decoding validates stream checks, filter chains, indexes, concatenation, padding, and resource ceilings. Corrupt XZ extraction is atomic.
+- XZ decoding validates stream checks, filter chains, indexes, concatenation, padding, and resource ceilings.
 - Blob inputs remain bounded; ZIP blobs use random access, while other formats use bounded buffering.
 - ZIP password support exists for compatibility, not as a confidentiality guarantee. Traditional ZipCrypto is weak.
 - Every `ArchiveReader` exposes `close()` for a uniform lifecycle contract. `normalizeToWritable` is present only when the detected format can normalize.
@@ -145,11 +141,11 @@ Legend: ✅ supported · — capability absent from the typed façade · ⚠ exp
 | br | ⚠ (format: `br` or filename; 🟦 when Brotli streams are unavailable) | 🟦 | 🟦 | 🟦 | — | — |
 
 ## Web runtime notes
-- Entry point: `@ismail-elkorchi/bytefold/web` / `./web`.
-- Supported input kinds in the web adapter: `Uint8Array`, `ArrayBuffer`, `ReadableStream<Uint8Array>`, `Blob`/`File`, and HTTPS URL.
-- URL behavior in web adapter: only HTTPS URLs are accepted; responses are always full-fetched before archive detection/opening, and no seekable HTTP range session is attempted in web adapter by design. `maxInputBytes` is enforced both from `Content-Length` and during streaming reads, with over-limit chunked/slow responses canceled before full transfer.
+- Entry point: `@ismail-elkorchi/bytefold`; the `browser` export condition selects the implementation.
+- Supported browser input kinds: `Uint8Array`, `ArrayBuffer`, `ReadableStream<Uint8Array>`, `Blob`/`File`, and HTTPS URL.
+- URL behavior in browsers: only HTTPS URLs are accepted; responses are always full-fetched before archive detection/opening, and no seekable HTTP range session is attempted by design. `maxInputBytes` is enforced both from `Content-Length` and during streaming reads, with over-limit chunked/slow responses canceled before full transfer.
 - ZIP on Blob uses seekable random access (`blob.slice(start, end).arrayBuffer()`), so listing/extracting ZIP from Blob stays bounded by seek budget and avoids full Blob buffering.
-- Web write roundtrip contract: ZIP (store-only mode) and TAR can be created through the web entrypoint into pure Web `WritableStream` sinks, wrapped in Blob, and reopened with matching entry names/bytes plus safe audit/normalize behavior.
+- Web write roundtrip contract: ZIP (store-only mode) and TAR can be created through the package root into pure Web `WritableStream` sinks, wrapped in Blob, and reopened with matching entry names/bytes plus safe audit/normalize behavior.
 - XZ seekable preflight over Blob is not implemented in this iteration; Blob XZ paths use bounded full-buffer input handling and existing decode-time resource ceilings.
 - Compression capability reporting for web runtime:
   - `getCompressionCapabilities()` probes `CompressionStream` and `DecompressionStream` constructor acceptance independently for algorithm strings `gzip`, `deflate`, `deflate-raw`, `brotli`, and `zstd`;

@@ -25,8 +25,17 @@ export type ArchiveNormalizeOptions = {
   signal?: AbortSignal;
 };
 
-/** Inputs accepted by the runtime-neutral archive facade. */
-export type ArchiveInput = Uint8Array | ArrayBuffer | ReadableStream<Uint8Array> | Blob;
+/** Inputs accepted by the bytefold facade in every supported runtime. */
+export type ArchiveInput =
+  | Uint8Array
+  | ArrayBuffer
+  | ReadableStream<Uint8Array>
+  | Blob
+  | string
+  | URL;
+
+/** In-memory and streaming inputs accepted by the archive core. */
+export type ArchiveDataInput = Exclude<ArchiveInput, string | URL>;
 
 /** Unified archive reader returned by `openArchive()`. */
 export type ArchiveReader = {

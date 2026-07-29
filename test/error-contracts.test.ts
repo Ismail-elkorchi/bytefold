@@ -1,14 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { ArchiveError, createArchiveWriter, openArchive } from '@ismail-elkorchi/bytefold';
 import { CompressionError, createCompressor } from '@ismail-elkorchi/bytefold/compress';
 import { ZipError, ZipReader } from '@ismail-elkorchi/bytefold/zip';
-import { extractAll } from '@ismail-elkorchi/bytefold/node';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-
-const XZ_BAD = new URL('../test/fixtures/xz-utils/bad-1-check-crc32.xz', import.meta.url);
 
 const encoder = new TextEncoder();
 
@@ -41,20 +35,6 @@ test('boundary failures throw typed errors with JSON contracts', async () => {
   assert.throws(
     () => {
       createCompressor({ algorithm: 'xz' });
-    },
-    (err: unknown) => {
-      if (!(err instanceof CompressionError)) return false;
-      const json = err.toJSON();
-      assertErrorJsonContract(json);
-      return true;
-    }
-  );
-
-  const target = path.join(tmpdir(), 'bytefold-error-contract');
-  const bad = new Uint8Array(await readFile(XZ_BAD));
-  await assert.rejects(
-    async () => {
-      await extractAll(bad, target, { filename: 'bad-1-check-crc32.xz' });
     },
     (err: unknown) => {
       if (!(err instanceof CompressionError)) return false;

@@ -5,11 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   openArchive as openArchiveBase,
-  tarToFile,
-  zipToFile,
   createArchiveWriter,
   ArchiveError
-} from '../dist/bun/index.js';
+} from '@ismail-elkorchi/bytefold';
 import { TarWriter } from '../dist/tar/index.js';
 import { ZipError } from '../dist/zip/index.js';
 import {
@@ -64,6 +62,39 @@ function concatChunks(chunks: Uint8Array[]): Uint8Array {
     offset += chunk.length;
   }
   return out;
+}
+
+async function writeZipFile(
+  filePath: string,
+  entries: Array<{
+    name: string;
+    data: Uint8Array;
+    options?: { method?: number; mtime?: Date };
+  }>
+): Promise<void> {
+  const chunks: Uint8Array[] = [];
+  const writer = createArchiveWriter('zip', new WritableStream({
+    write(chunk: Uint8Array) {
+      chunks.push(chunk.slice());
+    }
+  }));
+  for (const entry of entries) {
+    await writer.add(entry.name, entry.data, entry.options);
+  }
+  await writer.close();
+  await Bun.write(filePath, concatChunks(chunks));
+}
+
+async function writeTarFile(filePath: string, name: string, data: Uint8Array): Promise<void> {
+  const chunks: Uint8Array[] = [];
+  const writer = createArchiveWriter('tar', new WritableStream({
+    write(chunk: Uint8Array) {
+      chunks.push(chunk.slice());
+    }
+  }));
+  await writer.add(name, data);
+  await writer.close();
+  await Bun.write(filePath, concatChunks(chunks));
 }
 
 async function collect(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
@@ -628,7 +659,7 @@ bunTest('bun smoke: zip, tar, tgz', async () => {
   const bunVersion = Bun.version;
   if (!bunVersion) throw new Error('Bun.version missing');
   assertVersion('bun', bunVersion, runtimeVersions.bun?.floor ?? '1.3.3');
-  const coreUrl = new URL('../dist/index.js', import.meta.url);
+  const coreUrl = new URL('../dist/runtime/bun.js', import.meta.url);
   const coreModule = await import(coreUrl.href);
   if (typeof coreModule.openArchive !== 'function') throw new Error('default entrypoint missing openArchive');
   const corePath = fileURLToPath(coreUrl);
@@ -643,13 +674,8 @@ bunTest('bun smoke: zip, tar, tgz', async () => {
   const tgzPath = path.join(tmp, 'smoke.tgz');
 
   try {
-    const zipWriter = await zipToFile(zipPath);
-    await zipWriter.add('hello.txt', encoder.encode('hello bun'));
-    await zipWriter.close();
-
-    const tarWriter = await tarToFile(tarPath);
-    await tarWriter.add('greet.txt', encoder.encode('hello tar'));
-    await tarWriter.close();
+    await writeZipFile(zipPath, [{ name: 'hello.txt', data: encoder.encode('hello bun') }]);
+    await writeTarFile(tarPath, 'greet.txt', encoder.encode('hello tar'));
 
     const tarChunks: Uint8Array[] = [];
     const tarWritable = new WritableStream<Uint8Array>({
@@ -1729,10 +1755,10 @@ bunTest('bun smoke: zip, tar, tgz', async () => {
       for (let i = 0; i < bigPayload.length; i += 1) bigPayload[i] = i & 0xff;
       const smallPayload = encoder.encode('bytefold-zip-url-small');
       const bigZipPath = path.join(tmp, 'zip-url-big.zip');
-      const bigWriter = await zipToFile(bigZipPath);
-      await bigWriter.add('big.bin', bigPayload, { method: 0, mtime: new Date(0) });
-      await bigWriter.add('small.txt', smallPayload, { method: 0, mtime: new Date(0) });
-      await bigWriter.close();
+      await writeZipFile(bigZipPath, [
+        { name: 'big.bin', data: bigPayload, options: { method: 0, mtime: new Date(0) } },
+        { name: 'small.txt', data: smallPayload, options: { method: 0, mtime: new Date(0) } }
+      ]);
       const bigZipBytes = new Uint8Array(await Bun.file(bigZipPath).arrayBuffer());
 
       const budget = zipBudgetFor(bigZipBytes.length);

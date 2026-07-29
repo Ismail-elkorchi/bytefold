@@ -1,4 +1,4 @@
-import { openArchive } from "../dist/web/index.js";
+import { openArchive } from "../dist/runtime/web.js";
 import { isMain, makeZipBytes } from "./_helpers.mjs";
 
 export async function run() {

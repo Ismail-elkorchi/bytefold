@@ -4,7 +4,7 @@ import {
   openArchiveWithContext,
   type ArchivePreflightResourceInfo
 } from '../archive/open.js';
-import type { ArchiveReader } from '../archive/contracts.js';
+import type { ArchiveInput, ArchiveReader } from '../archive/contracts.js';
 import { CompressionError } from '../compress/errors.js';
 import { ArchiveError } from '../archive/errors.js';
 import { ZipError } from '../errors.js';
@@ -15,10 +15,6 @@ import { mapHttpErrorToArchiveError } from '../archive/httpArchiveErrors.js';
 import { resolveXzDictionaryLimit, resolveXzPreflightLimits, shouldPreflightXz } from '../archive/xzPreflight.js';
 import { isZipSignature, shouldPreflightZip } from '../archive/zipPreflight.js';
 import { throwIfAborted } from '../abort.js';
-import { ZipReader } from '../reader/ZipReader.js';
-import { ZipWriter } from '../writer/ZipWriter.js';
-import { TarReader } from '../tar/TarReader.js';
-import { TarWriter } from '../tar/TarWriter.js';
 import { readResponseBytes, resolveInputMaxBytes } from '../streams/response.js';
 import {
   buildArchiveZipDetection as buildZipDetection,
@@ -28,7 +24,6 @@ import {
 } from '../archive/runtimeZip.js';
 
 type DenoFile = {
-  writable: WritableStream<Uint8Array>;
   close: () => void;
   read?: (buffer: Uint8Array) => Promise<number | null>;
   seek?: (offset: number, whence: number) => Promise<number>;
@@ -39,27 +34,6 @@ type DenoApi = {
   stat: (path: string | URL) => Promise<{ size: number }>;
   SeekMode: { Start: number };
 };
-
-/** Typed archive error class for Deno runtime adapters. */
-export { ArchiveError } from '../archive/errors.js';
-/** Archive report/input/options/domain types for Deno runtime adapters. */
-export type {
-  ArchiveAuditReport,
-  ArchiveDetectionReport,
-  ArchiveEntry,
-  ArchiveFormat,
-  ArchiveInputKind,
-  ArchiveIssue,
-  ArchiveIssueSeverity,
-  ArchiveLimits,
-  ArchiveNormalizeReport,
-  ArchiveOpenOptions,
-  SafetyProfile
-} from '../archive/types.js';
-/** Unified archive reader/writer types. */
-export type { ArchiveReader, ArchiveWriter } from '../archive/index.js';
-/** Create archive writers from Deno runtime entrypoint. */
-export { createArchiveWriter } from '../archive/index.js';
 
 const DenoGlobal = (globalThis as { Deno?: DenoApi }).Deno;
 
@@ -117,11 +91,8 @@ class DenoFileRandomAccess implements RandomAccess {
   }
 }
 
-/** Inputs accepted by the Deno runtime adapter. */
-export type DenoArchiveInput = Uint8Array | ArrayBuffer | Blob | ReadableStream<Uint8Array> | string | URL;
-
 /** Open an archive input through Deno runtime facilities. */
-export async function openArchive(input: DenoArchiveInput, options?: ArchiveOpenOptions): Promise<ArchiveReader> {
+export async function openArchive(input: ArchiveInput, options?: ArchiveOpenOptions): Promise<ArchiveReader> {
   if (input instanceof Uint8Array || input instanceof ArrayBuffer) {
     return openArchiveCore(input, {
       ...options,
@@ -136,24 +107,29 @@ export async function openArchive(input: DenoArchiveInput, options?: ArchiveOpen
   }
   if (typeof input === 'string' || input instanceof URL) {
     const remoteUrl = resolveRemoteArchiveUrl(input, options);
-    const isHttp = remoteUrl !== null;
-    const path = isHttp ? remoteUrl.toString() : typeof input === 'string' ? input : input.toString();
-    const filename = options?.filename ?? (isHttp ? inferFilenameFromUrl(path) : path);
+    const filename =
+      options?.filename ??
+      (remoteUrl
+        ? inferFilenameFromUrl(remoteUrl.toString())
+        : input instanceof URL
+          ? input.pathname
+          : input);
     const formatOption = options?.format ?? 'auto';
-    if (isHttp) {
+    if (remoteUrl) {
+      const url = remoteUrl.toString();
       if (shouldPreflightZip(formatOption, filename)) {
         const detection = buildZipDetection(
           'url',
           formatOption === 'zip' ? 'forced' : 'filename'
         );
         const reader = wrapRandomAccessForZip(
-          new HttpRandomAccess(path, resolveZipHttpOptions(options, { blockSize: 32 * 1024, maxBlocks: 4 }))
+          new HttpRandomAccess(url, resolveZipHttpOptions(options, { blockSize: 32 * 1024, maxBlocks: 4 }))
         );
         return openZipFromRandomAccess(reader, detection, options);
       }
       if (formatOption === 'auto') {
         const reader = wrapRandomAccessForZip(
-          new HttpRandomAccess(path, resolveZipHttpOptions(options, { blockSize: 32 * 1024, maxBlocks: 4 }))
+          new HttpRandomAccess(url, resolveZipHttpOptions(options, { blockSize: 32 * 1024, maxBlocks: 4 }))
         );
         try {
           const signature = await reader.read(0n, 4, options?.signal);
@@ -170,8 +146,8 @@ export async function openArchive(input: DenoArchiveInput, options?: ArchiveOpen
         }
         await reader.close();
       }
-      const preflight = await preflightSeekableXzHttp(path, filename, options);
-      const response = await fetch(path, options?.signal ? { signal: options.signal } : undefined);
+      const preflight = await preflightSeekableXzHttp(url, filename, options);
+      const response = await fetch(url, options?.signal ? { signal: options.signal } : undefined);
       if (!response.ok) {
         throw new ArchiveError('ARCHIVE_BAD_HEADER', `Unexpected HTTP status ${response.status}`);
       }
@@ -190,16 +166,17 @@ export async function openArchive(input: DenoArchiveInput, options?: ArchiveOpen
         preflight ? { preflight } : {}
       );
     }
+    const filePath = input;
     if (shouldPreflightZip(formatOption, filename)) {
       const detection = buildZipDetection(
         input instanceof URL ? 'url' : 'file',
         formatOption === 'zip' ? 'forced' : 'filename'
       );
-      const reader = await DenoFileRandomAccess.fromPath(path);
+      const reader = await DenoFileRandomAccess.fromPath(filePath);
       return openZipFromRandomAccess(reader, detection, options);
     }
     if (formatOption === 'auto') {
-      const reader = await DenoFileRandomAccess.fromPath(path);
+      const reader = await DenoFileRandomAccess.fromPath(filePath);
       try {
         const signature = await reader.read(0n, 4, options?.signal);
         if (isZipSignature(signature)) {
@@ -212,14 +189,14 @@ export async function openArchive(input: DenoArchiveInput, options?: ArchiveOpen
       }
       await reader.close();
     }
-    const preflight = await preflightSeekableXzFile(path, filename, options);
-    const data = new Uint8Array(await requireDeno().readFile(path));
+    const preflight = await preflightSeekableXzFile(filePath, filename, options);
+    const data = new Uint8Array(await requireDeno().readFile(filePath));
     return openArchiveWithContext(
       data,
       {
         ...options,
         ...(options?.inputKind ? {} : { inputKind: input instanceof URL ? 'url' : 'file' }),
-        ...(options?.filename ? {} : { filename: path })
+        ...(options?.filename ? {} : { filename })
       },
       preflight ? { preflight } : {}
     );
@@ -228,67 +205,6 @@ export async function openArchive(input: DenoArchiveInput, options?: ArchiveOpen
     ...options,
     ...(options?.inputKind ? {} : { inputKind: 'stream' })
   });
-}
-
-/** Open a ZIP archive from a filesystem path. */
-export async function zipFromFile(
-  path: string,
-  options?: Parameters<typeof ZipReader.fromRandomAccess>[1]
-): Promise<ZipReader> {
-  const reader = await DenoFileRandomAccess.fromPath(path);
-  try {
-    return await ZipReader.fromRandomAccess(reader, options);
-  } catch (err) {
-    await reader.close().catch(() => {});
-    throw err;
-  }
-}
-
-/** Open a TAR archive from a filesystem path. */
-export async function tarFromFile(
-  path: string,
-  options?: Parameters<typeof TarReader.fromUint8Array>[1]
-): Promise<TarReader> {
-  const data = new Uint8Array(await requireDeno().readFile(path));
-  return TarReader.fromUint8Array(data, options);
-}
-
-/** Create a ZIP writer that writes to a filesystem path. */
-export async function zipToFile(
-  path: string,
-  options?: Parameters<typeof ZipWriter.toWritable>[1]
-): Promise<ZipWriter> {
-  const file = await requireDeno().open(path, { create: true, write: true, truncate: true });
-  const writer = ZipWriter.toWritable(file.writable, options);
-  const close = writer.close.bind(writer);
-  writer.close = async (...args: Parameters<typeof close>) => {
-    await close(...args);
-    try {
-      file.close();
-    } catch {
-      // Deno may already close the resource when the stream closes.
-    }
-  };
-  return writer;
-}
-
-/** Create a TAR writer that writes to a filesystem path. */
-export async function tarToFile(
-  path: string,
-  options?: Parameters<typeof TarWriter.toWritable>[1]
-): Promise<TarWriter> {
-  const file = await requireDeno().open(path, { create: true, write: true, truncate: true });
-  const writer = TarWriter.toWritable(file.writable, options);
-  const close = writer.close.bind(writer);
-  writer.close = async (...args: Parameters<typeof close>) => {
-    await close(...args);
-    try {
-      file.close();
-    } catch {
-      // Deno may already close the resource when the stream closes.
-    }
-  };
-  return writer;
 }
 
 function resolveRemoteArchiveUrl(value: string | URL, options?: ArchiveOpenOptions): URL | null {
@@ -364,7 +280,7 @@ async function preflightSeekableXzHttp(
 }
 
 async function preflightSeekableXzFile(
-  path: string,
+  path: string | URL,
   filename: string,
   options?: ArchiveOpenOptions
 ): Promise<ArchivePreflightResourceInfo | undefined> {

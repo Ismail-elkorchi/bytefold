@@ -3,12 +3,12 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
-import { createArchiveWriter } from '../../dist/web/index.js';
+import { createArchiveWriter } from '../../dist/runtime/web.js';
 
 const ROOT_DIRECTORY = fileURLToPath(new URL('../../', import.meta.url));
 const DIST_DIRECTORY = path.join(ROOT_DIRECTORY, 'dist');
 const HELLO_FIXTURE_URL = new URL('../fixtures/expected/hello.txt', import.meta.url);
-const MODULE_PATH = '/dist/web/index.js';
+const MODULE_PATH = '/dist/runtime/web.js';
 const COMPRESS_MODULE_PATH = '/dist/compress/index.js';
 
 test('browser web: blob zip roundtrip open/list/extract', async ({ page }) => {
@@ -116,10 +116,10 @@ test('browser web: writer roundtrip zip store-only and tar', async ({ page }) =>
         };
 
         const writeArchiveBytes = async (
-          bytefoldModule: typeof import('../../dist/web/index.js'),
+          bytefoldModule: typeof import('../../dist/runtime/web.js'),
           format: 'zip' | 'tar',
           entries: Array<[string, Uint8Array]>,
-          options?: Parameters<typeof import('../../dist/web/index.js').createArchiveWriter>[2]
+          options?: Parameters<typeof import('../../dist/runtime/web.js').createArchiveWriter>[2]
         ): Promise<Uint8Array> => {
           const chunks: Uint8Array[] = [];
           const writable = new WritableStream<Uint8Array>({
@@ -144,7 +144,7 @@ test('browser web: writer roundtrip zip store-only and tar', async ({ page }) =>
           return out;
         };
 
-        const collectEntries = async (archive: Awaited<ReturnType<typeof import('../../dist/web/index.js').openArchive>>) => {
+        const collectEntries = async (archive: Awaited<ReturnType<typeof import('../../dist/runtime/web.js').openArchive>>) => {
           const entries: Record<string, Uint8Array> = {};
           for await (const entry of archive.entries()) {
             const stream = await entry.open();

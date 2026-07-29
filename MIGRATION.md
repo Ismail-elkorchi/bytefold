@@ -8,6 +8,47 @@ chronological order.
 
 These changes do not include compatibility aliases.
 
+### One runtime-aware package root
+
+Import high-level operations from the package root in every runtime:
+
+```ts
+import {
+  createArchiveWriter,
+  openArchive,
+} from "@ismail-elkorchi/bytefold";
+```
+
+The following entrypoints were removed:
+
+| Removed | Replacement |
+| --- | --- |
+| `@ismail-elkorchi/bytefold/archive` | `@ismail-elkorchi/bytefold` |
+| `@ismail-elkorchi/bytefold/node` | `@ismail-elkorchi/bytefold` |
+| `@ismail-elkorchi/bytefold/deno` | `@ismail-elkorchi/bytefold` |
+| `@ismail-elkorchi/bytefold/bun` | `@ismail-elkorchi/bytefold` |
+| `@ismail-elkorchi/bytefold/web` | `@ismail-elkorchi/bytefold` |
+
+The package resolver selects the runtime implementation. `openArchive()` now
+accepts the same input union everywhere: bytes, `ArrayBuffer`, `Blob`/`File`,
+Web readable streams, strings, and URLs. Strings and `file:` URLs address local
+files in Node, Deno, and Bun. Browsers accept HTTPS URLs and browser-native
+inputs.
+
+Runtime-only helpers were removed:
+
+- Use `openArchive(path)` instead of `zipFromFile()` or `tarFromFile()`.
+- Use `createArchiveWriter()` with a Web `WritableStream` instead of
+  `zipToFile()` or `tarToFile()`.
+- Read the entry returned by `openArchive()` for single-file XZ streams instead
+  of the Node facade's XZ-only `extractAll()`.
+- On Node 24+, use `Readable.toWeb()`, `Readable.fromWeb()`,
+  `Writable.toWeb()`, and `Writable.fromWeb()` instead of bytefold stream
+  adapters.
+
+The advanced `@ismail-elkorchi/bytefold/node/zip` entrypoint remains available
+for ZIP filesystem extraction.
+
 ### Safety profiles
 
 Use the shared `SafetyProfile` values:
@@ -50,8 +91,8 @@ their own boundary.
 
 ### Imports
 
-The package root and runtime entrypoints expose high-level archive and
-compression operations. Import advanced format APIs from their subpaths:
+The package root exposes high-level archive and compression operations. Import
+advanced format APIs from their subpaths:
 
 ```ts
 import { openArchive } from "@ismail-elkorchi/bytefold";
@@ -153,6 +194,15 @@ createArchiveWriter("gz"
 createArchiveWriter("br"
 createArchiveWriter("zst"
 bytefold/support
+bytefold/archive
+bytefold/node
+bytefold/deno
+bytefold/bun
+bytefold/web
+zipFromFile
+tarFromFile
+zipToFile
+tarToFile
 ```
 
 Then run the application's type checker and exercise archive rejection paths,

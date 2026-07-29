@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const ROOT_DIR = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
-const ENTRY_POINT = path.join(ROOT_DIR, 'src', 'web', 'index.ts');
 const OUTFILE = path.join(ROOT_DIR, '.tmp', 'web-check', 'bundle.js');
 
 if (isEntrypoint()) {
@@ -24,7 +23,12 @@ if (isEntrypoint()) {
 export async function runWebCheck() {
   const result = await build({
     absWorkingDir: ROOT_DIR,
-    entryPoints: [ENTRY_POINT],
+    stdin: {
+      contents: "export * from '@ismail-elkorchi/bytefold';",
+      resolveDir: ROOT_DIR,
+      sourcefile: 'bytefold-browser-entry.js',
+      loader: 'js'
+    },
     outfile: OUTFILE,
     bundle: true,
     write: false,

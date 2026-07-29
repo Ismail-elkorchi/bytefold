@@ -1,8 +1,4 @@
-import { createReadStream, createWriteStream } from 'node:fs';
-import { link, mkdir, mkdtemp, rm } from 'node:fs/promises';
-import path from 'node:path';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { createReadStream } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { ArchiveOpenOptions } from '../archive/types.js';
 import {
@@ -10,13 +6,11 @@ import {
   openArchiveWithContext,
   type ArchivePreflightResourceInfo
 } from '../archive/open.js';
-import type { ArchiveReader } from '../archive/contracts.js';
-import { createDecompressor } from '../compress/index.js';
+import type { ArchiveInput, ArchiveReader } from '../archive/contracts.js';
 import { CompressionError } from '../compress/errors.js';
 import { readAllBytes } from '../streams/buffer.js';
 import { toWebReadable } from '../streams/adapters.js';
 import { throwIfResponseContentLengthExceedsLimit } from '../streams/response.js';
-import { readableFromBytes } from '../streams/web.js';
 import { preflightXzIndexLimits } from '../compression/xzIndexPreflight.js';
 import { HttpRandomAccess } from '../reader/RandomAccess.js';
 import { mapHttpErrorToZipError, wrapRandomAccessForZip } from '../reader/httpZipErrors.js';
@@ -33,47 +27,13 @@ import {
   resolveArchiveZipHttpOptions as resolveZipHttpOptions
 } from '../archive/runtimeZip.js';
 
-/** Typed archive error class for Node runtime adapters. */
-export { ArchiveError } from '../archive/errors.js';
-/** Archive report/input/options/domain types for Node runtime adapters. */
-export type {
-  ArchiveAuditReport,
-  ArchiveDetectionReport,
-  ArchiveEntry,
-  ArchiveFormat,
-  ArchiveInputKind,
-  ArchiveIssue,
-  ArchiveIssueSeverity,
-  ArchiveLimits,
-  ArchiveNormalizeReport,
-  ArchiveOpenOptions,
-  SafetyProfile
-} from '../archive/types.js';
-/** Unified archive reader/writer types. */
-export type { ArchiveReader, ArchiveWriter } from '../archive/index.js';
-/** Create archive writers from Node runtime entrypoint. */
-export { createArchiveWriter } from '../archive/index.js';
-
-/** Node/Web stream adapter helpers. */
-export { toWebReadable, toWebWritable, toNodeReadable, toNodeWritable } from '../streams/adapters.js';
-
-/** Inputs accepted by the Node runtime adapter. */
-export type NodeArchiveInput =
-  | Uint8Array
-  | ArrayBuffer
-  | Blob
-  | ReadableStream<Uint8Array>
-  | NodeJS.ReadableStream
-  | string
-  | URL;
-
 type RemoteArchiveUrl = {
   href: string;
   protocol: 'http:' | 'https:';
 };
 
 /** Open an archive input through Node runtime facilities. */
-export async function openArchive(input: NodeArchiveInput, options?: ArchiveOpenOptions): Promise<ArchiveReader> {
+export async function openArchive(input: ArchiveInput, options?: ArchiveOpenOptions): Promise<ArchiveReader> {
   if (input instanceof Uint8Array || input instanceof ArrayBuffer) {
     return openArchiveCore(input, {
       ...options,
@@ -169,78 +129,10 @@ export async function openArchive(input: NodeArchiveInput, options?: ArchiveOpen
       preflight ? { preflight } : {}
     );
   }
-  if (isReadableStream(input)) {
-    return openArchiveCore(input, {
-      ...options,
-      ...(options?.inputKind ? {} : { inputKind: 'stream' })
-    });
-  }
-  const webStream = toWebReadable(input as NodeJS.ReadableStream);
-  return openArchiveCore(webStream, {
+  return openArchiveCore(input, {
     ...options,
     ...(options?.inputKind ? {} : { inputKind: 'stream' })
   });
-}
-
-/** Extract all entries from a source archive into a destination directory. */
-export async function extractAll(
-  input: NodeArchiveInput,
-  destDir: string | URL,
-  options?: ArchiveOpenOptions
-): Promise<void> {
-  const bytes = await resolveNodeInputBytes(input, options);
-  const filenameHint =
-    options?.filename ??
-    (typeof input === 'string' || input instanceof URL ? (input instanceof URL ? fileURLToPath(input) : input) : undefined);
-  const entryName = inferXzEntryName(filenameHint);
-  const baseDir = typeof destDir === 'string' ? destDir : fileURLToPath(destDir);
-  await mkdir(baseDir, { recursive: true });
-  const tempDir = await mkdtemp(path.join(baseDir, '.bytefold-xz-'));
-  const tempPath = path.join(tempDir, 'extract.tmp');
-  const targetPath = path.join(baseDir, entryName);
-  const decompressor = createDecompressor({
-    algorithm: 'xz',
-    ...(options?.signal ? { signal: options.signal } : {}),
-    ...(options?.limits?.maxTotalDecompressedBytes !== undefined
-      ? { maxOutputBytes: options.limits.maxTotalDecompressedBytes }
-      : options?.limits?.maxTotalUncompressedBytes !== undefined
-        ? { maxOutputBytes: options.limits.maxTotalUncompressedBytes }
-        : {}),
-    ...(options?.limits?.maxCompressionRatio !== undefined ? { maxCompressionRatio: options.limits.maxCompressionRatio } : {}),
-    ...(options?.limits?.maxXzDictionaryBytes !== undefined
-      ? { maxDictionaryBytes: options.limits.maxXzDictionaryBytes }
-      : options?.limits?.maxDictionaryBytes !== undefined
-        ? { maxDictionaryBytes: options.limits.maxDictionaryBytes }
-        : {}),
-    ...(options?.limits?.maxXzBufferedBytes !== undefined
-      ? { maxBufferedInputBytes: options.limits.maxXzBufferedBytes }
-      : {}),
-    ...(options?.limits
-      ? {
-          limits: {
-            ...(options.limits.maxXzIndexRecords !== undefined
-              ? { maxXzIndexRecords: options.limits.maxXzIndexRecords }
-              : {}),
-            ...(options.limits.maxXzIndexBytes !== undefined
-              ? { maxXzIndexBytes: options.limits.maxXzIndexBytes }
-              : {})
-          }
-        }
-      : {}),
-    ...(options?.safetyProfile ? { safetyProfile: options.safetyProfile } : {})
-  });
-  const stream = readableFromBytes(bytes).pipeThrough(decompressor);
-  const nodeReadable = Readable.from(stream);
-  try {
-    await pipeline(nodeReadable, createWriteStream(tempPath));
-    await installExtractedFile(tempPath, targetPath, entryName);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true }).catch(() => {});
-  }
-}
-
-function isReadableStream(value: unknown): value is ReadableStream<Uint8Array> {
-  return !!value && typeof (value as ReadableStream<Uint8Array>).getReader === 'function';
 }
 
 function isBlobInput(input: unknown): input is Blob {
@@ -431,25 +323,6 @@ function buildXzPreflightError(
   });
 }
 
-async function resolveNodeInputBytes(input: NodeArchiveInput, options?: ArchiveOpenOptions): Promise<Uint8Array> {
-  if (input instanceof Uint8Array) return input;
-  if (input instanceof ArrayBuffer) return new Uint8Array(input);
-  if (typeof input === 'string' || input instanceof URL) {
-    const remoteUrl = resolveRemoteArchiveUrl(input, options);
-    if (remoteUrl) {
-      return readHttpUrlBytes(remoteUrl, options);
-    }
-    const filePath = typeof input === 'string' ? input : fileURLToPath(input);
-    return readFileBytes(filePath, options);
-  }
-  const readOptions = resolveInputReadOptions(options);
-  if (isReadableStream(input)) {
-    return readAllBytes(input, readOptions);
-  }
-  const webStream = toWebReadable(input as NodeJS.ReadableStream);
-  return readAllBytes(webStream, readOptions);
-}
-
 async function readHttpUrlBytes(remoteUrl: RemoteArchiveUrl, options?: ArchiveOpenOptions): Promise<Uint8Array> {
   const response = await fetch(remoteUrl.href, options?.signal ? { signal: options.signal } : undefined);
   if (!response.ok) {
@@ -489,71 +362,4 @@ async function readResponseBytes(response: Response, options?: ArchiveOpenOption
 
 async function readFileBytes(filePath: string, options?: ArchiveOpenOptions): Promise<Uint8Array> {
   return readAllBytes(toWebReadable(createReadStream(filePath)), resolveInputReadOptions(options));
-}
-
-async function installExtractedFile(tempPath: string, targetPath: string, entryName: string): Promise<void> {
-  try {
-    await link(tempPath, targetPath);
-  } catch (err) {
-    if (isExistingPathError(err)) {
-      throw new ArchiveError(
-        'ARCHIVE_NAME_COLLISION',
-        'Destination already contains the extracted file. Rename or remove the existing file first.',
-        {
-          entryName,
-          context: buildExistingCollisionContext(entryName, targetPath, 'xz')
-        }
-      );
-    }
-    throw err;
-  }
-}
-
-function inferXzEntryName(filename?: string): string {
-  const base = sanitizeSingleFileName(filename);
-  if (!base) return 'data';
-  const lower = base.toLowerCase();
-  if (lower.endsWith('.tar.xz')) {
-    const stem = sanitizeSingleFileName(base.slice(0, -7));
-    return stem ? `${stem}.tar` : 'data';
-  }
-  if (lower.endsWith('.txz')) {
-    const stem = sanitizeSingleFileName(base.slice(0, -4));
-    return stem ? `${stem}.tar` : 'data';
-  }
-  if (lower.endsWith('.xz')) {
-    const stem = sanitizeSingleFileName(base.slice(0, -3));
-    return stem || 'data';
-  }
-  return 'data';
-}
-
-function sanitizeSingleFileName(name?: string): string | undefined {
-  if (!name) return undefined;
-  if (name.includes('\u0000')) return undefined;
-  const base = name.split(/[\\/]/).pop() ?? name;
-  const trimmed = base.trim();
-  if (!trimmed || trimmed === '.' || trimmed === '..') return undefined;
-  return trimmed;
-}
-
-function isExistingPathError(err: unknown): err is NodeJS.ErrnoException {
-  if (!err || typeof err !== 'object') return false;
-  const code = (err as NodeJS.ErrnoException).code;
-  return code === 'EEXIST' || code === 'EISDIR';
-}
-
-function buildExistingCollisionContext(
-  entryName: string,
-  targetPath: string,
-  format: 'xz'
-): Record<string, string> {
-  return {
-    collisionType: 'existing',
-    collisionKind: 'existing',
-    nameA: targetPath,
-    nameB: entryName,
-    key: entryName,
-    format
-  };
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createArchiveWriter, openArchive } from '@ismail-elkorchi/bytefold/web';
+import { createArchiveWriter, openArchive } from '../dist/runtime/web.js';
 import { createCompressor } from '@ismail-elkorchi/bytefold/compress';
 
 const encoder = new TextEncoder();

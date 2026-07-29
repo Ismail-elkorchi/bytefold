@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { inspectPack, validatePack } from './verify-pack.mjs';
@@ -32,7 +32,7 @@ try {
 import path from 'node:path';
 
 const pkgRoot = path.join(process.cwd(), 'node_modules', '@ismail-elkorchi', 'bytefold');
-const entryPath = path.join(pkgRoot, 'dist', 'index.js');
+const entryPath = path.join(pkgRoot, 'dist', 'runtime', 'node.js');
 const source = await readFile(entryPath, 'utf8');
 if (/from\\s+['\"]node:/.test(source) || /import\\s+['\"]node:/.test(source)) {
   throw new Error('default entrypoint imports node:*');
@@ -45,6 +45,38 @@ await import('@ismail-elkorchi/bytefold/compress');
 `;
   writeFileSync(smokePath, script, 'utf8');
   run('node', [smokePath], { cwd: tempDir, stdio: 'inherit' });
+
+  const fixturePath = path.join(tempDir, 'hello.txt.gz');
+  copyFileSync(path.join(process.cwd(), 'test', 'fixtures', 'hello.txt.gz'), fixturePath);
+  const runtimeSmokePath = path.join(tempDir, 'runtime-smoke.mjs');
+  const runtimeScript = `import * as bytefold from '@ismail-elkorchi/bytefold';
+
+const expectedExports = [
+  'ArchiveError',
+  'CompressionError',
+  'createArchiveWriter',
+  'createCompressor',
+  'createDecompressor',
+  'getCompressionCapabilities',
+  'openArchive'
+];
+const actualExports = Object.keys(bytefold).sort();
+if (JSON.stringify(actualExports) !== JSON.stringify(expectedExports)) {
+  throw new Error(\`unexpected root exports: \${actualExports.join(', ')}\`);
+}
+
+const reader = await bytefold.openArchive('./hello.txt.gz', { format: 'gz' });
+if (reader.format !== 'gz') throw new Error('runtime condition did not select local-file support');
+await reader.close();
+
+const fileUrlReader = await bytefold.openArchive(new URL('./hello.txt.gz', import.meta.url), { format: 'gz' });
+if (fileUrlReader.format !== 'gz') throw new Error('runtime condition did not select file-URL support');
+await fileUrlReader.close();
+`;
+  writeFileSync(runtimeSmokePath, runtimeScript, 'utf8');
+  run('node', [runtimeSmokePath], { cwd: tempDir, stdio: 'inherit' });
+  run('deno', ['run', '--allow-read', runtimeSmokePath], { cwd: tempDir, stdio: 'inherit' });
+  run('bun', [runtimeSmokePath], { cwd: tempDir, stdio: 'inherit' });
 } finally {
   try {
     rmSync(tempDir, { recursive: true, force: true });
