@@ -4,7 +4,7 @@ This is the cumulative record of breaking changes, newest first. When skipping
 multiple versions, apply every section newer than the installed version in
 chronological order.
 
-## Unreleased changes after 0.8.1
+## 0.9.0
 
 These changes do not include compatibility aliases.
 
