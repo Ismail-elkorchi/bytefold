@@ -12,6 +12,7 @@ for exact coverage.
 
 ```sh
 npm install @ismail-elkorchi/bytefold
+bun add @ismail-elkorchi/bytefold
 deno add jsr:@ismail-elkorchi/bytefold
 ```
 
@@ -50,9 +51,17 @@ not knowledge of your application's budget.
 ```ts
 import { createArchiveWriter } from "@ismail-elkorchi/bytefold";
 
+const chunks: Uint8Array[] = [];
+const output = new WritableStream<Uint8Array>({
+  write(chunk) {
+    chunks.push(chunk.slice());
+  },
+});
+const source = new TextEncoder().encode("release contents");
+
 const writer = createArchiveWriter("zip", output);
 try {
-  await writer.add("artifact.bin", source);
+  await writer.add("release.txt", source);
   await writer.close();
 } catch (error) {
   await writer.abort(error);

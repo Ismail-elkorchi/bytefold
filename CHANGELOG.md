@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Unreleased
+## 0.9.0 - 2026-07-30
 
 ### Changed
 
