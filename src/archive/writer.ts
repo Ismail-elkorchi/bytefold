@@ -19,8 +19,13 @@ import { TarWriter } from '../tar/TarWriter.js';
  * import { createArchiveWriter } from "../../mod.ts";
  *
  * const writer = createArchiveWriter("zip", writable);
- * await writer.add("hello.txt", new TextEncoder().encode("hello"));
- * await writer.close();
+ * try {
+ *   await writer.add("hello.txt", new TextEncoder().encode("hello"));
+ *   await writer.close();
+ * } catch (error) {
+ *   await writer.abort(error);
+ *   throw error;
+ * }
  * ```
  */
 export function createArchiveWriter<Format extends ArchiveWriterFormat>(
@@ -67,6 +72,7 @@ function createZipArchiveWriter(
   return {
     format: 'zip',
     add: (name, source, addOptions) => writer.add(name, source, addOptions),
+    abort: (reason) => writer.abort(reason),
     close: () => writer.close()
   };
 }
@@ -79,6 +85,7 @@ function createTarArchiveWriter(
   return {
     format: 'tar',
     add: (name, source, addOptions) => writer.add(name, source, addOptions),
+    abort: (reason) => writer.abort(reason),
     close: () => writer.close()
   };
 }
@@ -102,6 +109,7 @@ function createCompressedTarWriter<Format extends CompressedTarFormat>(
   writable: WritableStream<Uint8Array>,
   options?: ArchiveWriterOptions
 ): ArchiveWriter<Format> {
+  let state: 'open' | 'closed' | 'aborted' = 'open';
   let initialization:
     | Promise<{ writer: TarWriter; pipe: Promise<void> }>
     | undefined;
@@ -126,13 +134,42 @@ function createCompressedTarWriter<Format extends CompressedTarFormat>(
   return {
     format,
     add: async (name, source, addOptions) => {
+      if (state !== 'open') {
+        throw new ArchiveError(
+          'ARCHIVE_UNSUPPORTED_FEATURE',
+          `Cannot add entries after writer ${state}`
+        );
+      }
       const { writer } = await initialize();
       await writer.add(name, source, addOptions);
     },
+    abort: async (reason) => {
+      if (state !== 'open') return;
+      state = 'aborted';
+      if (!initialization) {
+        await writable.abort(reason);
+        return;
+      }
+
+      let initialized: { writer: TarWriter; pipe: Promise<void> };
+      try {
+        initialized = await initialization;
+      } catch {
+        await writable.abort(reason);
+        return;
+      }
+
+      await initialized.writer.abort(reason);
+      await initialized.pipe.catch((error: unknown) => {
+        if (error !== reason) throw error;
+      });
+    },
     close: async () => {
+      if (state !== 'open') return;
       const { writer, pipe } = await initialize();
       await writer.close();
       await pipe;
+      state = 'closed';
     }
   };
 }

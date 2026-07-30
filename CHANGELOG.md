@@ -14,6 +14,8 @@
 - Runtime codec availability is discovered from the current environment instead
   of a hardcoded support table.
 - Insecure HTTP archive URLs now require `url.allowHttp` in Node, Deno, and Bun.
+- Archive writers now expose an idempotent `abort(reason?)` operation that
+  releases output without finalizing a partial archive.
 
 ### Fixed
 

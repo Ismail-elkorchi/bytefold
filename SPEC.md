@@ -43,6 +43,7 @@ codec registration, and format-specific types are exposed only by `/zip`,
 - ZIP password support exists for compatibility, not as a confidentiality guarantee. Traditional ZipCrypto is weak.
 - Every `ArchiveReader` exposes `close()` for a uniform lifecycle contract. `normalizeToWritable` is present only when the detected format can normalize.
 - `createArchiveWriter` accepts only archive/container formats in `ArchiveWriterFormat`, requires an explicit entry source, and constrains façade-owned writer and entry options from the literal format. Options are flat; advanced format controls stay on `/zip` or `/tar`. Raw gzip, Brotli, and Zstandard output uses `createCompressor`.
+- Every archive writer has two terminal lifecycle operations: `close()` finalizes output, while `abort(reason?)` releases it without writing archive trailers. After either succeeds, later terminal calls are no-ops and `add()` rejects.
 
 ## Safety profiles
 

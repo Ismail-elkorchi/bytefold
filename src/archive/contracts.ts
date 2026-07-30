@@ -152,6 +152,8 @@ export type ArchiveWriter<Format extends ArchiveWriterFormat = ArchiveWriterForm
     source: ArchiveWriterSource,
     options?: ArchiveWriterAddOptions<Format>
   ): Promise<void>;
+  /** Abort without writing archive trailers and release the output destination. */
+  abort(reason?: unknown): Promise<void>;
   /** Finalize central directory/footer metadata and flush output. */
   close(): Promise<void>;
 };

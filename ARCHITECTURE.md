@@ -22,6 +22,8 @@
 
 1. Writer constructs headers and entry metadata.
 2. Payloads stream through compressors and into the sink.
+3. `close()` writes archive trailers; `abort()` propagates through any
+   compression transform and releases the sink without finalization.
 
 ## Tradeoffs (why this shape)
 

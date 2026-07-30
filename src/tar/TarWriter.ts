@@ -35,11 +35,8 @@ export class TarWriter {
    * @internal
    */
   private readonly signal: AbortSignal | undefined;
-  /**
-   * Whether end-of-archive blocks have already been written.
-   * @internal
-   */
-  private closed = false;
+  /** Writer lifecycle state. @internal */
+  private state: 'open' | 'closed' | 'aborted' = 'open';
   /**
    * Monotonic counter used to name generated PAX header entries.
    * @internal
@@ -64,7 +61,12 @@ export class TarWriter {
     options?: TarWriterAddOptions
   ): Promise<void> {
     throwIfAborted(this.signal);
-    if (this.closed) throw new ArchiveError('ARCHIVE_UNSUPPORTED_FEATURE', 'Writer is closed');
+    if (this.state !== 'open') {
+      throw new ArchiveError(
+        'ARCHIVE_UNSUPPORTED_FEATURE',
+        `Cannot add entries after writer ${this.state}`
+      );
+    }
     if (name.includes('\u0000')) {
       throw new ArchiveError('ARCHIVE_PATH_TRAVERSAL', 'Entry name contains NUL byte', { entryName: name });
     }
@@ -120,11 +122,23 @@ export class TarWriter {
 
   /** Finalize and close the TAR archive. */
   async close(): Promise<void> {
-    if (this.closed) return;
+    if (this.state !== 'open') return;
     await this.writeChunk(new Uint8Array(BLOCK_SIZE));
     await this.writeChunk(new Uint8Array(BLOCK_SIZE));
     await this.writer.close();
-    this.closed = true;
+    this.writer.releaseLock();
+    this.state = 'closed';
+  }
+
+  /** Abort without writing end-of-archive blocks. */
+  async abort(reason?: unknown): Promise<void> {
+    if (this.state !== 'open') return;
+    this.state = 'aborted';
+    try {
+      await this.writer.abort(reason);
+    } finally {
+      this.writer.releaseLock();
+    }
   }
 
   /**

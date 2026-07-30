@@ -160,6 +160,24 @@ createArchiveWriter("tar.gz", output, {
 Encryption, progress callbacks, and other advanced ZIP controls remain on the
 `/zip` API.
 
+Writers now expose `abort(reason?)`. Use it after a source or entry failure so
+the output is released without central-directory, footer, or end-of-archive
+records:
+
+```ts
+const writer = createArchiveWriter("tar.gz", output);
+try {
+  await writer.add("artifact.bin", source);
+  await writer.close();
+} catch (error) {
+  await writer.abort(error);
+  throw error;
+}
+```
+
+After `abort()` or `close()` succeeds, later terminal calls are no-ops and later
+`add()` calls reject.
+
 ### Compression
 
 - Replace `CompressionOptions` with `CompressorOptions` or
