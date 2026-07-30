@@ -12,7 +12,7 @@ import type { ZipEncryption, ZipWriterAddOptions, ZipWriterCloseOptions, ZipWrit
 
 export class ZipWriter {
   private readonly entries: EntryWriteResult[] = [];
-  private closed = false;
+  private state: 'open' | 'closed' | 'aborted' = 'open';
   private readonly forceZip64: boolean;
   private readonly defaultMethod: number;
   private readonly patchLocalHeaders: boolean;
@@ -67,8 +67,8 @@ export class ZipWriter {
   ): Promise<void> {
     const signal = mergeSignals(this.signal, options?.signal);
     throwIfAborted(signal);
-    if (this.closed) {
-      throw new ZipError('ZIP_UNSUPPORTED_FEATURE', 'Cannot add entries after close');
+    if (this.state !== 'open') {
+      throw new ZipError('ZIP_UNSUPPORTED_FEATURE', `Cannot add entries after writer ${this.state}`);
     }
     if (name.includes('\u0000')) {
       throw new ZipError('ZIP_UNSUPPORTED_FEATURE', 'Entry names must not contain NUL');
@@ -106,9 +106,9 @@ export class ZipWriter {
   }
 
   async close(comment?: string, options?: ZipWriterCloseOptions): Promise<void> {
+    if (this.state !== 'open') return;
     const signal = mergeSignals(this.signal, options?.signal);
     throwIfAborted(signal);
-    if (this.closed) return;
     const cdInfo = await writeCentralDirectory(this.sink, this.entries, signal);
     const finalizeOptions: {
       entryCount: bigint;
@@ -128,7 +128,13 @@ export class ZipWriter {
     await finalizeArchive(this.sink, finalizeOptions, signal);
     throwIfAborted(signal);
     await this.sink.close();
-    this.closed = true;
+    this.state = 'closed';
+  }
+
+  async abort(reason?: unknown): Promise<void> {
+    if (this.state !== 'open') return;
+    this.state = 'aborted';
+    await this.sink.abort(reason);
   }
 
   async [Symbol.asyncDispose](): Promise<void> {

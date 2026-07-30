@@ -41,6 +41,10 @@ export class FileSink implements SeekableSink {
     const handle = await this.handlePromise;
     await handle.close();
   }
+
+  async abort(): Promise<void> {
+    await this.close();
+  }
 }
 
 export function isWebWritable(stream: WritableStream<Uint8Array> | NodeJS.WritableStream): stream is WritableStream<Uint8Array> {

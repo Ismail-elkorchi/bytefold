@@ -45,6 +45,25 @@ Audit before opening entry streams when the input is not trusted. Add explicit
 resource limits for internet-facing workflows; safety profiles provide defaults,
 not knowledge of your application's budget.
 
+## Abort a failed write
+
+```ts
+import { createArchiveWriter } from "@ismail-elkorchi/bytefold";
+
+const writer = createArchiveWriter("zip", output);
+try {
+  await writer.add("artifact.bin", source);
+  await writer.close();
+} catch (error) {
+  await writer.abort(error);
+  throw error;
+}
+```
+
+`close()` finalizes a valid archive. `abort()` releases the output without
+writing archive trailers. Do not replace `abort()` with `close()` on a failed
+write.
+
 ## Entry points
 
 | Import | Use it for |

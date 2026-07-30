@@ -1,6 +1,7 @@
 export interface Sink {
   position: bigint;
   write(chunk: Uint8Array): Promise<void>;
+  abort(reason?: unknown): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -24,6 +25,15 @@ class BaseSink implements Sink {
 
   async close(): Promise<void> {
     await this.writer.close();
+    this.writer.releaseLock();
+  }
+
+  async abort(reason?: unknown): Promise<void> {
+    try {
+      await this.writer.abort(reason);
+    } finally {
+      this.writer.releaseLock();
+    }
   }
 }
 

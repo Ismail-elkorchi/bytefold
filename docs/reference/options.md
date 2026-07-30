@@ -43,6 +43,8 @@ needs hard ceilings.
 - `format`: output archive format (`zip`, `tar`, `tgz`, `tar.gz`, `tar.zst`, `tar.br`)
 - `ArchiveWriterFormat` contains only archive/container formats. Use `createCompressor()` for raw gzip, Brotli, or Zstandard output; bzip2 and XZ remain read-only.
 - `add(name, source, options?)` requires an explicit source. Use an empty `Uint8Array` for directories and links.
+- `close()` finalizes the archive. `abort(reason?)` releases the destination without writing archive trailers; call it after an add or source failure.
+- After `close()` or `abort()` succeeds, later terminal calls are no-ops and later `add()` calls reject.
 - ZIP writer options are flat: `shouldForceZip64`, `defaultMethod`, `sinkSeekabilityPolicy`, and `signal`.
 - TAR writer options are flat: `isDeterministic` and `signal`.
 - Layered TAR compression tuning uses `compression: { level?, quality? }`.
